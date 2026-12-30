@@ -2,6 +2,8 @@
 
 English | [Русский](README.ru.md)
 
+> **Play online:** **[deedtm.github.io/metaboard](https://deedtm.github.io/metaboard/)**
+
 An arcade web mashup of classic board and card games played on a single shared board. Each round switches to a game from your lobby pool while keeping every game's state live. Win the most games in the pool to win the match.
 
 Play it as a single self-hosted server (frontend + WebSocket backend together) or split the static frontend onto **GitHub Pages** and connect it to a self-hosted WebSocket server. An offline **Sandbox** mode is built in so you can test or play locally without any server.
@@ -174,6 +176,10 @@ npm run dev
 ```
 
 When running the dev server separately, set the server address to `ws://localhost:8080` in the client Settings modal (gear icon), or use **Sandbox** mode without starting the backend.
+
+## More Games
+
+- **[SyncChess](https://deedtm.github.io/syncchess/)** ([repo](https://github.com/deedtm/syncchess)) — simultaneous-turn chess PWA where both players lock moves at the same time.
 
 ## License
 
