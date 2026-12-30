@@ -1,4 +1,5 @@
 import type { Lang, LocalizedText } from '@metaboard/core';
+import type { ConnectionHint } from './state/connectionDiag.js';
 
 export function t(text: LocalizedText, lang: Lang): string {
   return text[lang] ?? text.ru;
@@ -218,6 +219,50 @@ export const UI = {
   disconnected: {
     ru: 'Повтор связи…',
     en: 'Reconnecting…'
+  },
+  connectBlockedTitle: {
+    ru: 'Похоже, подключение заблокировано',
+    en: 'Connection looks blocked'
+  },
+  connectBlockedDefaultDesc: {
+    ru: 'Попробуйте отключить адблок или VPN. По умолчанию для связи с сервером используется бесплатный поддомен, поэтому блокировщики иногда ограничивают доступ к нему.',
+    en: 'Try disabling your ad blocker or VPN. By default, a free subdomain is used to connect to the server, so blockers sometimes restrict it.'
+  },
+  connectBlockedCustomTitle: {
+    ru: 'Нет доступа к серверу',
+    en: 'Can’t reach the server'
+  },
+  connectBlockedCustomDesc: {
+    ru: 'Попробуйте отключить адблок / VPN или проверьте адрес сервера в настройках.',
+    en: 'Try disabling your ad blocker / VPN or check the server address in settings.'
+  },
+  connectTimeoutTitle: {
+    ru: 'Сервер не отвечает',
+    en: 'Server isn’t responding'
+  },
+  connectTimeoutDefaultDesc: {
+    ru: 'Попробуйте отключить адблок или VPN — по умолчанию для связи с сервером используется бесплатный поддомен, и фильтры могут его блокировать.',
+    en: 'Try disabling your ad blocker or VPN — a free subdomain is used by default to connect to the server, and filters may block it.'
+  },
+  connectTimeoutCustomDesc: {
+    ru: 'Проверьте адрес сервера в настройках или попробуйте отключить адблок / VPN.',
+    en: 'Check the server address in settings or try disabling your ad blocker / VPN.'
+  },
+  connectServerDownTitle: {
+    ru: 'Сервер временно недоступен',
+    en: 'Server temporarily unavailable'
+  },
+  connectServerDownDesc: {
+    ru: 'Подождите немного и попробуйте снова.',
+    en: 'Wait a moment and try again.'
+  },
+  connectOfflineTitle: {
+    ru: 'Нет подключения к интернету',
+    en: 'No internet connection'
+  },
+  connectOfflineDesc: {
+    ru: 'Проверьте сеть и попробуйте снова.',
+    en: 'Check your network and try again.'
   },
   revealHand: {
     ru: 'Показать карты',
@@ -719,4 +764,39 @@ export function localizeError(
     return t(ERROR_MESSAGES.INVALID_ACTION, lang);
   }
   return fallback;
+}
+
+export function formatConnectionHint(
+  hint: ConnectionHint,
+  lang: Lang
+): { title: string; desc: string } {
+  switch (hint.reason) {
+    case 'likely_blocked':
+      return hint.hasCustomServer
+        ? {
+            title: t(UI.connectBlockedCustomTitle, lang),
+            desc: t(UI.connectBlockedCustomDesc, lang)
+          }
+        : {
+            title: t(UI.connectBlockedTitle, lang),
+            desc: t(UI.connectBlockedDefaultDesc, lang)
+          };
+    case 'timeout':
+      return {
+        title: t(UI.connectTimeoutTitle, lang),
+        desc: hint.hasCustomServer
+          ? t(UI.connectTimeoutCustomDesc, lang)
+          : t(UI.connectTimeoutDefaultDesc, lang)
+      };
+    case 'server_down':
+      return {
+        title: t(UI.connectServerDownTitle, lang),
+        desc: t(UI.connectServerDownDesc, lang)
+      };
+    case 'offline':
+      return {
+        title: t(UI.connectOfflineTitle, lang),
+        desc: t(UI.connectOfflineDesc, lang)
+      };
+  }
 }

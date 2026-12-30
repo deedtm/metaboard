@@ -486,6 +486,42 @@ select:focus-visible {
   border-radius: var(--radius-sm);
 }
 
+.mb-connect-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  text-align: left;
+  line-height: 1.38;
+}
+
+.mb-connect-hint .mb-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--danger);
+}
+
+.mb-connect-hint-body {
+  min-width: 0;
+}
+
+.mb-connect-hint-title {
+  font-size: 0.85rem;
+  font-weight: 900;
+  color: var(--danger);
+}
+
+.mb-connect-hint-desc {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink);
+  opacity: 0.88;
+  margin-top: 2px;
+}
+
 /* Lobby */
 .mb-lobby {
   min-height: 100dvh;

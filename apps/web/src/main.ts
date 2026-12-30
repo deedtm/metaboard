@@ -11,6 +11,10 @@ import {
   type TransportStatus
 } from '@metaboard/proto';
 import {
+  diagnoseConnectionFailure,
+  type ConnectionHint
+} from './state/connectionDiag.js';
+import {
   applyPhantomOpacity,
   applyTheme,
   clampPhantomOpacity,
@@ -29,7 +33,7 @@ import {
 } from './feedback/banners.js';
 import { playUiTap, unlockAudio } from './feedback/sound.js';
 import { getClientGamePlugin, resetAllClientGamePlugins } from './games/index.js';
-import { renderHomeView } from './ui/homeView.js';
+import { createConnectHintEl, renderHomeView } from './ui/homeView.js';
 import {
   renderGameSettingsModal,
   renderLobbyView,
@@ -42,7 +46,7 @@ import { renderResultModal } from './ui/resultModal.js';
 import { renderRulesHost, type RulesTab } from './ui/rulesPanel.js';
 import { updateArcadeBackdrop } from './ui/backdrop.js';
 import { createIcon } from './ui/icons.js';
-import { UI, localizeError, t } from './i18n.js';
+import { UI, formatConnectionHint, localizeError, t } from './i18n.js';
 import './styles/main.css';
 
 const SESSION_KEY = 'metaboard_session_v1';
@@ -64,6 +68,8 @@ applyPhantomOpacity(prefs.phantomOpacity);
 let transport: Transport | null = null;
 let room: RoomSnapshot | null = null;
 let transportStatus: TransportStatus = 'disconnected';
+let connectionHint: ConnectionHint | null = null;
+let connectAttemptSeq = 0;
 let errorText: string | null = null;
 let hidePhantoms = false;
 let lastCueEpoch = 0;
@@ -288,6 +294,13 @@ function updatePrefs(patch: Partial<UserPrefs>, shouldRerender = true): void {
       ? { ...patch, phantomOpacity: clampPhantomOpacity(patch.phantomOpacity) }
       : patch;
   prefs = { ...prefs, ...nextPatch };
+  if (patch.serverUrl !== undefined && !room && transport) {
+    transport.close();
+    transport = null;
+    transportStatus = 'disconnected';
+    connectionHint = null;
+    connectAttemptSeq += 1;
+  }
   if (nextPatch.theme) {
     applyTheme(nextPatch.theme);
   }
@@ -362,6 +375,9 @@ function syncRulesHost(targetRoom: RoomSnapshot): void {
 function disconnect(): void {
   transport?.close();
   transport = null;
+  transportStatus = 'disconnected';
+  connectionHint = null;
+  connectAttemptSeq += 1;
   room = null;
   errorText = null;
   lastCueEpoch = 0;
@@ -390,17 +406,88 @@ function disconnect(): void {
   render();
 }
 
+function getHomeStatusText(): string | null {
+  if (transport && transportStatus === 'connecting') {
+    return t(UI.connecting, prefs.lang);
+  }
+  if (transport && transportStatus === 'disconnected') {
+    return t(UI.disconnected, prefs.lang);
+  }
+  return null;
+}
+
+function syncHomeConnectionUi(): void {
+  if (room || clientSettingsOpen) return;
+  const active = document.activeElement;
+  const card = appEl.querySelector<HTMLElement>('.mb-home-card');
+  if (active instanceof HTMLInputElement && card && card.contains(active)) {
+    const statusText = getHomeStatusText();
+    const existingStatus = card.querySelector<HTMLElement>('.mb-status-note');
+    const existingHint = card.querySelector<HTMLElement>('.mb-connect-hint');
+    const existingError = card.querySelector<HTMLElement>('.mb-error-note');
+    const insertBeforeEl = existingHint ?? existingError ?? null;
+
+    if (statusText) {
+      if (existingStatus) {
+        existingStatus.textContent = statusText;
+      } else {
+        const st = document.createElement('div');
+        st.className = 'mb-status-note';
+        st.textContent = statusText;
+        card.insertBefore(st, insertBeforeEl);
+      }
+    } else if (existingStatus) {
+      existingStatus.remove();
+    }
+
+    const hintCopy = connectionHint ? formatConnectionHint(connectionHint, prefs.lang) : null;
+    if (hintCopy) {
+      const nextHintEl = createConnectHintEl(hintCopy);
+      if (existingHint) {
+        card.replaceChild(nextHintEl, existingHint);
+      } else {
+        card.insertBefore(nextHintEl, existingError ?? null);
+      }
+    } else if (existingHint) {
+      existingHint.remove();
+    }
+    return;
+  }
+  render();
+}
+
 function connectOnline(): Transport {
   transport?.close();
+  connectAttemptSeq += 1;
+  const attemptId = connectAttemptSeq;
+  let everConnected = false;
+  let diagStarted = false;
+  connectionHint = null;
+  const hasCustomServer = Boolean(prefs.serverUrl.trim());
   const wsUrl = resolveServerWsUrl(prefs.serverUrl);
   transport = new WebSocketTransport(wsUrl, {
     onStatus(status) {
+      if (attemptId !== connectAttemptSeq) return;
       transportStatus = status;
-      if (!room) render();
+      if (status === 'connected') {
+        everConnected = true;
+        connectionHint = null;
+      } else if (status === 'disconnected' && !everConnected && !room && !diagStarted) {
+        diagStarted = true;
+        diagnoseConnectionFailure(wsUrl)
+          .then((reason) => {
+            if (attemptId !== connectAttemptSeq || room || transportStatus === 'connected') return;
+            connectionHint = { reason, hasCustomServer };
+            syncHomeConnectionUi();
+          })
+          .catch(() => {});
+      }
+      if (!room) syncHomeConnectionUi();
     },
     onPacket(packet) {
       if (packet.type === 'room_state') {
         errorText = null;
+        connectionHint = null;
         const prevRoom = room;
         room = packet.room;
         persistSession(room);
@@ -430,6 +517,9 @@ function connectOnline(): Transport {
 function openSandbox(): void {
   unlockAudio();
   transport?.close();
+  transportStatus = 'disconnected';
+  connectionHint = null;
+  connectAttemptSeq += 1;
   errorText = null;
   lobbyActivePane = 1;
   activeGameSettingsId = null;
@@ -642,43 +732,45 @@ function render(): void {
     appEl.innerHTML = '';
     clearResultTimer();
     clearActiveBanners();
-    const statusText =
-      transport && transportStatus === 'connecting'
-        ? t(UI.connecting, prefs.lang)
-        : transport && transportStatus === 'disconnected'
-          ? t(UI.disconnected, prefs.lang)
-          : null;
+    const statusText = getHomeStatusText();
+    const hintCopy = connectionHint ? formatConnectionHint(connectionHint, prefs.lang) : null;
 
     appEl.appendChild(
-      renderHomeView(prefs, statusText, errorText, {
-        onCreateRoom(nickname) {
-          unlockAudio();
-          playUiTap(prefs.soundEnabled);
-          updatePrefs({ nickname }, false);
-          localConfigDirty = false;
-          const savedCfg = loadLastMatchConfig();
-          const tx = connectOnline();
-          tx.send({
-            type: 'create_room',
-            nickname,
-            ...(savedCfg ? { config: savedCfg } : {})
-          });
+      renderHomeView(
+        prefs,
+        statusText,
+        errorText,
+        {
+          onCreateRoom(nickname) {
+            unlockAudio();
+            playUiTap(prefs.soundEnabled);
+            updatePrefs({ nickname }, false);
+            localConfigDirty = false;
+            const savedCfg = loadLastMatchConfig();
+            const tx = connectOnline();
+            tx.send({
+              type: 'create_room',
+              nickname,
+              ...(savedCfg ? { config: savedCfg } : {})
+            });
+          },
+          onJoinRoom(code, nickname) {
+            unlockAudio();
+            playUiTap(prefs.soundEnabled);
+            updatePrefs({ nickname }, false);
+            localConfigDirty = false;
+            const tx = connectOnline();
+            tx.send({ type: 'join_room', code, nickname });
+          },
+          onOpenSandbox: openSandbox,
+          onUpdatePrefs: updatePrefs,
+          onOpenClientSettings() {
+            clientSettingsOpen = true;
+            render();
+          }
         },
-        onJoinRoom(code, nickname) {
-          unlockAudio();
-          playUiTap(prefs.soundEnabled);
-          updatePrefs({ nickname }, false);
-          localConfigDirty = false;
-          const tx = connectOnline();
-          tx.send({ type: 'join_room', code, nickname });
-        },
-        onOpenSandbox: openSandbox,
-        onUpdatePrefs: updatePrefs,
-        onOpenClientSettings() {
-          clientSettingsOpen = true;
-          render();
-        }
-      })
+        hintCopy
+      )
     );
 
     if (rulesOpen) {

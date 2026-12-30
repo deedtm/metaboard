@@ -11,11 +11,30 @@ export interface HomeViewCallbacks {
   onOpenClientSettings(): void;
 }
 
+export function createConnectHintEl(hint: { title: string; desc: string }): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'mb-connect-hint';
+  box.setAttribute('role', 'alert');
+  box.appendChild(createIcon('alert', 18));
+  const body = document.createElement('div');
+  body.className = 'mb-connect-hint-body';
+  const title = document.createElement('div');
+  title.className = 'mb-connect-hint-title';
+  title.textContent = hint.title;
+  const desc = document.createElement('div');
+  desc.className = 'mb-connect-hint-desc';
+  desc.textContent = hint.desc;
+  body.append(title, desc);
+  box.appendChild(body);
+  return box;
+}
+
 export function renderHomeView(
   prefs: UserPrefs,
   statusText: string | null,
   errorText: string | null,
-  cb: HomeViewCallbacks
+  cb: HomeViewCallbacks,
+  connectHint: { title: string; desc: string } | null = null
 ): HTMLElement {
   const root = document.createElement('div');
   root.className = 'mb-screen mb-home';
@@ -183,6 +202,9 @@ export function renderHomeView(
     st.className = 'mb-status-note';
     st.textContent = statusText;
     card.appendChild(st);
+  }
+  if (connectHint) {
+    card.appendChild(createConnectHintEl(connectHint));
   }
   if (errorText) {
     const err = document.createElement('div');
