@@ -852,9 +852,9 @@ export function renderLobbyView(
     headRight.appendChild(surfacePill);
   }
 
-  // Unlabeled corner select-all checkbox (official compatible games)
+  // Unlabeled corner select-all checkbox (compatible games available in this mode)
   const selectableAll = computeAllSelectablePool(registry, Math.max(2, room.players.length)).filter(
-    (id) => isSandbox || OFFICIAL_GAME_IDS.has(id)
+    (id) => isSandbox || OFFICIAL_GAME_IDS.has(id) || Boolean(room.serverGameIds?.includes(id))
   );
   const allSelected =
     selectableAll.length > 0 && selectableAll.every((id) => room.config.pool.includes(id));
@@ -919,7 +919,8 @@ export function renderLobbyView(
 
   const appendGameTile = (grid: HTMLElement, mod: (typeof allMods)[number], isCommunity: boolean) => {
     const selected = room.config.pool.includes(mod.id);
-    const sandboxBlocked = isCommunity && !isSandbox;
+    const onlineSupported = isSandbox || Boolean(room.serverGameIds?.includes(mod.id));
+    const sandboxBlocked = isCommunity && !onlineSupported;
     const compat = selected
       ? { compatible: true, conflictsWith: [] as string[], reason: undefined }
       : checkGamePoolCompatibility(room.config.pool, mod.id, registry, Math.max(2, room.players.length));

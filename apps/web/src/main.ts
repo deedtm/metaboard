@@ -109,6 +109,7 @@ let activeLobbiesPanel: LobbiesPanelEl | null = null;
 let lobbiesFetchSeq = 0;
 let savedGames: SavedCommunityGame[] = loadSavedGames();
 let communityLoadErrors: Record<string, string> = {};
+const autoLoadingCatalogIds = new Set<string>();
 let catalogOpen = false;
 let catalogTab: CatalogTab = 'browse';
 let transferModalOpen = false;
@@ -467,6 +468,31 @@ async function hydrateSavedCommunityGames(): Promise<void> {
   render();
 }
 
+function ensureRoomCatalogBundlesLoaded(snapshot: RoomSnapshot): void {
+  const entries = snapshot.catalogEntries;
+  if (!entries || entries.length === 0) return;
+  for (const entry of entries) {
+    if (!entry?.id || registry.has(entry.id) || autoLoadingCatalogIds.has(entry.id)) continue;
+    autoLoadingCatalogIds.add(entry.id);
+    loadCommunityGameBundle(
+      { id: entry.id, bundleUrl: entry.bundleUrl, sha256: entry.sha256, source: 'catalog' },
+      registry,
+      interactionRegistry
+    )
+      .then(() => {
+        delete communityLoadErrors[entry.id];
+        render();
+      })
+      .catch((err) => {
+        communityLoadErrors[entry.id] = err instanceof Error ? err.message : String(err);
+        render();
+      })
+      .finally(() => {
+        autoLoadingCatalogIds.delete(entry.id);
+      });
+  }
+}
+
 async function applyImportedSharePayload(payload: SharePayload): Promise<void> {
   if (payload.kind === 'profile') {
     updatePrefs(
@@ -503,7 +529,7 @@ async function applyImportedSharePayload(payload: SharePayload): Promise<void> {
           tier: 'community',
           publishedAt: new Date().toISOString(),
           source: 'catalog',
-          sandboxOnly: true,
+          sandboxOnly: false,
           savedAt: Date.now()
         };
         savedGames = [...savedGames, entry];
@@ -547,7 +573,7 @@ async function applyImportedSharePayload(payload: SharePayload): Promise<void> {
           tier: 'community',
           publishedAt: new Date().toISOString(),
           source: 'catalog',
-          sandboxOnly: true,
+          sandboxOnly: false,
           savedAt: Date.now()
         };
         savedGames = [...savedGames, entry];
@@ -654,7 +680,7 @@ function appendGlobalModals(): void {
             const saved: SavedCommunityGame = {
               ...entry,
               source: 'catalog',
-              sandboxOnly: true,
+              sandboxOnly: false,
               savedAt: Date.now()
             };
             await loadCommunityGameBundle(saved, registry, interactionRegistry);
@@ -887,6 +913,7 @@ function connectOnline(): Transport {
         }
         handleIncomingRoomState(prevRoom, room);
         syncPluginSubMatchResets(room);
+        ensureRoomCatalogBundlesLoaded(room);
         render();
       } else if (packet.type === 'error') {
         errorText = localizeError(packet.code, packet.message, prefs.lang);

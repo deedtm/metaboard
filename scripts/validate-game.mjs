@@ -16,7 +16,7 @@ if (!fs.existsSync(resolved)) {
   process.exit(1);
 }
 
-const FORBIDDEN_PATTERNS = [
+const FALLBACK_FORBIDDEN_PATTERNS = [
   { code: 'NET_FETCH', re: /\bfetch\s*\(/, desc: 'Network access via fetch()' },
   { code: 'NET_WS', re: /\bWebSocket\b/, desc: 'Network access via WebSocket' },
   { code: 'NET_XHR', re: /\bXMLHttpRequest\b/, desc: 'Network access via XMLHttpRequest' },
@@ -36,14 +36,28 @@ const FORBIDDEN_PATTERNS = [
 const errors = [];
 const warnings = [];
 
+const coreDist = path.resolve(
+  path.dirname(new URL(import.meta.url).pathname),
+  '../packages/core/dist/index.js'
+);
+let coreSdk = null;
+if (fs.existsSync(coreDist)) {
+  coreSdk = await import(pathToFileURL(coreDist).href);
+}
+
 function scanFileSecurity(filePath) {
   const text = fs.readFileSync(filePath, 'utf8');
+  if (coreSdk?.scanBundleSecurity) {
+    for (const issue of coreSdk.scanBundleSecurity(text)) {
+      errors.push(`[SECURITY:${issue.code}] ${path.basename(filePath)}:${issue.line} — ${issue.desc}`);
+    }
+    return;
+  }
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    // Skip pure single-line comments
     if (/^\s*\/\//.test(line)) continue;
-    for (const rule of FORBIDDEN_PATTERNS) {
+    for (const rule of FALLBACK_FORBIDDEN_PATTERNS) {
       if (rule.re.test(line)) {
         errors.push(`[SECURITY:${rule.code}] ${path.basename(filePath)}:${i + 1} — ${rule.desc}`);
       }
@@ -99,24 +113,41 @@ if (stat.isDirectory()) {
 }
 
 async function runRuntimeValidation(bundleFile) {
-  const coreDist = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../packages/core/dist/index.js');
-  if (!fs.existsSync(coreDist)) {
+  if (!coreSdk?.validateGameModule) {
     warnings.push('[RUNTIME] @metaboard/core dist not built — run `npm run build:packages` first.');
     return;
   }
-  const { validateGameModule } = await import(pathToFileURL(coreDist).href);
   const loaded = await import(pathToFileURL(bundleFile).href);
   const bundle = loaded.default ?? loaded.gameBundle;
   if (!bundle || !bundle.module || !bundle.ui) {
     errors.push('[RUNTIME] Bundle must export default { module, ui }');
     return;
   }
-  const report = validateGameModule(bundle.module);
+  const report = coreSdk.validateGameModule(bundle.module);
   for (const issue of report.errors) {
     errors.push(`[CONTRACT:${issue.code}] ${issue.message}`);
   }
   for (const issue of report.warnings) {
     warnings.push(`[WARN:${issue.code}] ${issue.message}`);
+  }
+
+  if (bundle.interactions !== undefined) {
+    if (!Array.isArray(bundle.interactions)) {
+      errors.push('[CONTRACT:IX_NOT_ARRAY] bundle.interactions must be an array');
+    } else if (bundle.interactions.length > 0 && coreSdk.validateInteractionModule) {
+      let ixPassed = 0;
+      for (const ix of bundle.interactions) {
+        const ixReport = coreSdk.validateInteractionModule(ix);
+        if (ixReport.ok) ixPassed += 1;
+        for (const issue of ixReport.errors) {
+          errors.push(`[CONTRACT:${issue.code}] ${issue.message}`);
+        }
+        for (const issue of ixReport.warnings) {
+          warnings.push(`[WARN:${issue.code}] ${issue.message}`);
+        }
+      }
+      console.log(`Chaos interactions validated: ${ixPassed}/${bundle.interactions.length}`);
+    }
   }
 }
 

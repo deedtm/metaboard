@@ -1,5 +1,6 @@
 import {
   validateGameModule,
+  validateInteractionModule,
   type CatalogGameEntry,
   type CatalogIndex,
   type GameModule,
@@ -98,14 +99,20 @@ export function loadSavedGames(): SavedCommunityGame[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (g): g is SavedCommunityGame =>
-        Boolean(g) &&
-        typeof g === 'object' &&
-        typeof g.id === 'string' &&
-        !OFFICIAL_GAME_IDS.has(g.id) &&
-        typeof g.bundleUrl === 'string'
-    );
+    return parsed
+      .filter(
+        (g): g is SavedCommunityGame =>
+          Boolean(g) &&
+          typeof g === 'object' &&
+          typeof g.id === 'string' &&
+          !OFFICIAL_GAME_IDS.has(g.id) &&
+          typeof g.bundleUrl === 'string'
+      )
+      .map((g) => ({
+        ...g,
+        // Approved catalog games work everywhere (online + sandbox); only unreviewed dev URLs are sandbox-only.
+        sandboxOnly: g.source === 'dev'
+      }));
   } catch {
     return [];
   }
@@ -327,7 +334,14 @@ export async function loadCommunityGameBundle(
   if (Array.isArray(bundle.interactions) && bundle.interactions.length > 0) {
     const ids: string[] = [];
     for (const ix of bundle.interactions) {
-      if (ix && typeof ix.id === 'string' && !interactionRegistry.has(ix.id)) {
+      const ixReport = validateInteractionModule(ix);
+      if (!ixReport.ok) {
+        console.warn(
+          `[catalog] Skipping invalid interaction in "${bundle.module.id}": ${ixReport.errors.map((e) => e.message).join('; ')}`
+        );
+        continue;
+      }
+      if (!interactionRegistry.has(ix.id)) {
         interactionRegistry.register(ix);
         ids.push(ix.id);
       }

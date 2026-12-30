@@ -14,9 +14,15 @@ import {
   resignGame,
   resignMatch,
   resolveBaseSurface,
+  type CatalogGameEntry,
   type MatchConfig,
   type MatchState
 } from '@metaboard/core';
+import {
+  createServerCatalogLoader,
+  DEFAULT_SERVER_CATALOG_URL,
+  type ServerCatalogLoader
+} from './catalogLoader.js';
 import {
   createDefaultMatchConfig,
   type ClientPacket,
@@ -54,6 +60,7 @@ export interface ServerOptions {
   port?: number;
   serveStatic?: boolean;
   staticDir?: string;
+  catalogUrl?: string | null;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -113,6 +120,19 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
 
   const gameRegistry = createDefaultGameRegistry();
   const interactionRegistry = createDefaultInteractionRegistry();
+  const officialGameIds = new Set(gameRegistry.list().map((m) => m.id));
+  const resolvedCatalogUrl =
+    options.catalogUrl === null
+      ? null
+      : (options.catalogUrl ?? process.env.CATALOG_URL ?? DEFAULT_SERVER_CATALOG_URL).trim() || null;
+  const catalogLoader: ServerCatalogLoader | null = resolvedCatalogUrl
+    ? createServerCatalogLoader({
+        catalogUrl: resolvedCatalogUrl,
+        gameRegistry,
+        interactionRegistry,
+        officialGameIds
+      })
+    : null;
   const rooms = new Map<string, Room>();
   const socketToClient = new Map<WebSocket, { room: Room; entry: ClientEntry }>();
 
@@ -207,7 +227,12 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
       turnDeadlineAt: room.turnDeadlineAt,
       match: room.match
         ? projectMatchState(room.match, viewer.seat, gameRegistry)
-        : null
+        : null,
+      serverGameIds: gameRegistry.list().map((m) => m.id),
+      catalogEntries: room.config.pool
+        .filter((id) => !officialGameIds.has(id))
+        .map((id) => catalogLoader?.getEntry(id))
+        .filter((e): e is CatalogGameEntry => Boolean(e))
     };
   }
 
@@ -367,13 +392,16 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
     };
   }
 
-  function handlePacket(ws: WebSocket, packet: ClientPacket): void {
+  async function handlePacket(ws: WebSocket, packet: ClientPacket): Promise<void> {
     if (packet.type === 'ping') {
       sendPacket(ws, { type: 'pong' });
       return;
     }
 
     if (packet.type === 'create_room') {
+      if (catalogLoader && Array.isArray(packet.config?.pool) && packet.config.pool.length > 0) {
+        await catalogLoader.ensureGamesLoaded(packet.config.pool);
+      }
       detachSocket(ws, true);
       const code = generateCode(new Set(rooms.keys()));
       const baseConfig = createDefaultMatchConfig(gameRegistry);
@@ -491,6 +519,9 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
         if (room.phase !== 'lobby') {
           sendPacket(ws, { type: 'error', code: 'MATCH_ACTIVE', message: 'Матч уже идёт' });
           return;
+        }
+        if (catalogLoader && Array.isArray(packet.config?.pool) && packet.config.pool.length > 0) {
+          await catalogLoader.ensureGamesLoaded(packet.config.pool);
         }
         const seatedCount = Math.max(
           2,
@@ -663,6 +694,8 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
           ok: true,
           rooms: rooms.size,
           games: gameRegistry.list().map((g) => g.id),
+          officialGames: [...officialGameIds],
+          catalogGames: catalogLoader ? catalogLoader.listLoadedIds() : [],
           interactions: interactionRegistry.list().map((ix) => ix.id),
           version: '0.1.0'
         })
@@ -715,7 +748,10 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
     ws.on('message', (data) => {
       try {
         const packet = JSON.parse(String(data)) as ClientPacket;
-        handlePacket(ws, packet);
+        void handlePacket(ws, packet).catch((err) => {
+          console.warn('[ws] handlePacket error:', err instanceof Error ? err.message : String(err));
+          sendPacket(ws, { type: 'error', code: 'INTERNAL_ERROR', message: 'Внутренняя ошибка' });
+        });
       } catch {
         sendPacket(ws, { type: 'error', code: 'BAD_JSON', message: 'Неверный формат сообщения' });
       }
@@ -724,6 +760,15 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
       detachSocket(ws, false);
     });
   });
+
+  let catalogInterval: ReturnType<typeof setInterval> | null = null;
+  if (catalogLoader) {
+    void catalogLoader.refresh(true);
+    catalogInterval = setInterval(() => {
+      void catalogLoader.refresh(true);
+    }, 5 * 60_000);
+    catalogInterval.unref?.();
+  }
 
   const cleanupInterval = setInterval(() => {
     const now = Date.now();
@@ -755,6 +800,7 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
     host,
     close: async () => {
       clearInterval(cleanupInterval);
+      if (catalogInterval) clearInterval(catalogInterval);
       for (const room of rooms.values()) clearRoomTimer(room);
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));

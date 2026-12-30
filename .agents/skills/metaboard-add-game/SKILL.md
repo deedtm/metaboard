@@ -46,7 +46,7 @@ Read [contracts.md](./references/contracts.md) before writing code for exact `ma
 
 4. **Standalone Autonomy, Equal Rounds & Zero Soft-Locks**
    - Works cleanly as a 1-game pool and in mixed pools across every player count from `minPlayers` to `maxPlayers`.
-   - Enforce equal turn pace per round (full turn cycle before setting `roundCompleted: true`).
+   - Enforce equal turn pace per round **as the official recommendation** (full turn cycle via `turnsInRound` before setting `roundCompleted: true`); if a game's core mechanic genuinely benefits from a different cadence, explain why.
    - Unambiguous `getExpectedSeat(state)` inside `[0, playerCount - 1]`, explicit `GameOutcome` with short localized `reasonText`, and `{ ok: false, error }` for invalid/unknown actions.
    - Zero soft-locks: handle forced chains/multi-jumps cleanly and never leave an active player with 0 legal moves without ending the game.
 
@@ -58,9 +58,9 @@ Read [contracts.md](./references/contracts.md) before writing code for exact `ma
    - Use `ctx.rng` (`next()`, `int(max)`, `shuffle(items)`) exclusively — never `Math.random()`.
 
 6. **Visuals, Scoped Styles, Board Layers & Responsiveness**
-   - `renderIcon(size)`: crisp vector SVG emblem (zero OS emojis), legible at both `44px` (lobby tile) and `20px` (mobile pool bar).
-   - Sanitizer-safe `iconSvg` string for catalog `index.json` (plain `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">...</svg>` — no `<script>`, `<style>`, `<foreignObject>`, external `<use href>`, `on*`, `javascript:`, or `data:`).
-   - `watermarkSvg`: single-tone `24×24` inner SVG markup using `currentColor` for the drifting diagonal background.
+   - `renderIcon(size)`: crisp pure-vector SVG emblem (zero OS emojis, zero `<text>` tags), legible at both `44px` (lobby tile) and `20px` (mobile pool bar).
+   - Sanitizer-safe `iconSvg` string for catalog `index.json` (plain `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">...</svg>` — no `<script>`, `<style>`, `<foreignObject>`, `<text>`, external `<use href>`, `on*`, `javascript:`, or `data:`).
+   - `watermarkSvg`: **inner SVG primitives ONLY** (NO outer `<svg>` wrapper — `backdrop.ts` embeds it inside `<g>`) for a `24×24` single-tone drifting diagonal background using `currentColor`.
    - **Detailed piece graphics**: avoid crude hand-coded SVG silhouettes for intricate pieces; use open-license vectors or crisp geometric shapes for simple tokens.
    - Export all custom CSS in the bundle's `styles` string using a game-specific `.mb-<id>-*` class prefix, verified MetaBoard CSS tokens, `[data-theme='light']` / `[data-theme='dark']` overrides, and `prefers-reduced-motion: reduce`.
    - Shared board layers:
@@ -75,7 +75,7 @@ Read [contracts.md](./references/contracts.md) before writing code for exact `ma
 
 8. **Chaos Events & Optional Interactions**
    - Emit standardized `GameEvent`s (`gameId`, `type`, `seat`, `row`, `col`, `payload`) without referencing other games inside `game.ts`.
-   - Any optional `interactions` exported in the bundle must obey cross-game safety invariants: guard `!state.outcome`, never remove critical pieces/last life/active chain state, never leave the non-turn player in check or a target game with `0` legal moves, clear stale auxiliary state, and set `banner.detailTitle` + `banner.detail` + `detailDurationMs: 4200`.
+   - Any optional `interactions` exported in the bundle (`InteractionModule[]`) can target **both official games and other community catalog games**. `npm run validate-game` automatically verifies them via `validateInteractionModule()`. Obey all cross-game safety invariants: guard `!state.outcome`, never remove critical pieces/last life/active chain state, never create instant wins or leave 0 legal moves, clear stale auxiliary state, and set `banner.detailTitle` + `banner.detail` + `detailDurationMs: 4200`.
 
 ## Step-by-Step Catalog Workflow (Default)
 
@@ -86,9 +86,9 @@ Read [contracts.md](./references/contracts.md) before writing code for exact `ma
    (Required so `npm run validate-game` executes runtime `validateGameModule()` checks instead of warning and skipping them.)
 
 2. **Review reference examples** (optional, hosted in `deedtm/metaboard-catalog` under official author `MetaBoard`):
-   - **Beginner:** `connect-four` — minimal grid game, gravity drop, 4-in-a-row, icon & watermark.
-   - **Intermediate:** `corners` — `settingsSchema` + `modeRules`, `flipForSeat1`, BFS jump chains, custom HUD, `getSummaryBadge`, cues.
-   - **Advanced:** `memory-duel` — 2–6 players, strict secret hiding in `projectState`, traps mode, bonus turns, prefixed CSS & transitions.
+   - **Beginner:** `connect-four` — adaptive grid, full `1+1` round pacing, gravity drop animation, threat cue, sounds, icon & watermark.
+   - **Intermediate:** `corners` — `settingsSchema` + `modeRules`, `flipForSeat1`, full `1+1` round pacing, BFS jump chains, custom HUD, cues, and Chaos link (`corners-surge` → Minesweeper / Reversi).
+   - **Advanced:** `memory-duel` — 2–6 players, strict secret hiding in `projectState`, traps mode, full-round pacing, pure SVG card glyphs, streaks, and 2 Chaos links (`memory-insight` → official games & `memory-echo-shift` → Connect Four / Corners).
 
 3. **Scaffold an isolated game folder**:
    ```bash

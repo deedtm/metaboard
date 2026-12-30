@@ -97,6 +97,17 @@ export function renderUnifiedBoard(opts: BoardViewOptions): HTMLElement {
   if (activeMod) {
     stage.style.setProperty('--active-accent', activeMod.accentColor);
   }
+  if (activeSlot && !activeSlot.finished) {
+    const turnStyle = activePlugin?.getTurnDotStyle?.(activeSlot.expectedSeat);
+    const turnBorder =
+      turnStyle?.bg ??
+      (activeSlot.expectedSeat === 0
+        ? 'var(--accent)'
+        : activeSlot.expectedSeat === 1
+          ? 'var(--accent-2)'
+          : 'var(--accent)');
+    stage.style.setProperty('--turn-border', turnBorder);
+  }
 
   if (baseSurface.kind === 'grid') {
     const boardInner = document.createElement('div');

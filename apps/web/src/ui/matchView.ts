@@ -372,6 +372,9 @@ export function renderMatchView(
       };
       const hud = activePlugin.renderHud?.(ctx);
       if (hud) {
+        if (hud.dataset.showsTurn === 'true') {
+          statusBar.querySelector('.mb-turn-pill')?.remove();
+        }
         statusBar.appendChild(hud);
       }
       const hint = activePlugin.getStatusHint?.(ctx);

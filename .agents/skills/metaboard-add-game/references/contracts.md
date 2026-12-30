@@ -83,10 +83,11 @@ Static scan blocks all of the following in non-comment lines (and `deedtm/metabo
 - Navigation/popups: `window.open(`, `(window.)location.href|assign|replace`
 - Node/env access: `'fs'`/`'node:fs'`, `'child_process'`/`'node:child_process'`, `process.env`
 
-Runtime `validateGameModule()` additionally verifies:
+Runtime `validateGameModule()` & `validateInteractionModule()` additionally verify:
 - Valid `id`, `name`/`description` (`ru` + `en`), `minPlayers`/`maxPlayers` (`2..6`), `estimatedRounds >= 1`, `surfaceRequirement` bounds, unique `settingsSchema` keys & options, and required methods (`createInitialState`, `projectState`, `getExpectedSeat`, `applyAction`).
 - Standalone `resolveBaseSurface([mod.id])` succeeds.
 - Across `minPlayers` and `maxPlayers` (when distinct): `createInitialState()` runs, `getExpectedSeat()` is inside `[0, playerCount - 1]`, `projectState()` works for every seat and `'spectator'`, `getBoardItems()` returns an array when defined, and `applyAction()` returns `{ ok: false }` on an unknown probe action without throwing.
+- Every item in `bundle.interactions[]` has valid `id`, `name`/`description` (`ru` + `en`), non-empty `sourceGames[]`/`targetGames[]`, and `applyEvent()` returns `{ statesByGame, cues[] }` safely on an unrelated probe event.
 
 ### Catalog `iconSvg` Sanitizer Rules (`apps/web/src/ui/catalogModal.ts`)
 
@@ -138,7 +139,9 @@ Runtime `validateGameModule()` additionally verifies:
 - **`ctx.rng` is an object, not a function**: call `ctx.rng.next()`, `ctx.rng.int(max)`, `ctx.rng.shuffle(arr)`.
 - **No hairline Unicode `→` in bold titles/splashes**: use plain wording or weight-matched inline SVG arrows.
 - **No `Игрок 1/2` / `И1/И2` leaks**: derive player names from `ctx.players` (or `И1`/`P1` tokens only inside host-processed banner/chaos copy).
-- **Avoid OS emojis in game UI/icons**: use inline vector SVG.
+- **`watermarkSvg` must NOT include an outer `<svg>` tag**: `backdrop.ts` wraps it inside `<g transform="...">`; provide only inner `24×24` SVG primitives using `currentColor`.
+- **Approved catalog games run everywhere**: the official server auto-loads verified bundles from `index.json` (`serverGameIds` / `catalogEntries` in `RoomSnapshot`), while unreviewed local dev URLs stay Sandbox-only.
+- **Avoid OS emojis and `<text>` in icons/glyphs**: use crisp inline vector SVG.
 - **Cross-game safety**: guard `!state.outcome`, never remove critical pieces, never leave the non-turn player in check or active player with 0 legal moves, and clear stale auxiliary state (like `enPassantTarget`).
 - **Keep community games out of `deedtm/metaboard`**: remove your temporary `./<id>/` folder after bundling/publishing, or move it to your own game repo.
 - **Menu popover theme toggle (QA scripts)**: `Правила` is the first `.mb-menu-item`; select theme toggle by `/Тема|Theme/i`, never index `0`.

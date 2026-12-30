@@ -48,6 +48,7 @@ export interface ${pascal}State {
   rows: number;
   cols: number;
   turnSeat: number;
+  turnsInRound: 0 | 1;
   board: Array<number | null>;
   winnerSeat: number | null;
 }
@@ -56,6 +57,7 @@ export interface ${pascal}PublicState {
   rows: number;
   cols: number;
   turnSeat: number;
+  turnsInRound: 0 | 1;
   board: Array<number | null>;
   winnerSeat: number | null;
 }
@@ -93,6 +95,15 @@ export const ${pascal}Module = {
     gridStyle: 'plain' as const
   },
   settingsSchema: [],
+  switchCue: {
+    sound: {
+      id: '${rawId}-switch',
+      tones: [
+        { freq: 440, endFreq: 554, durationMs: 90, wave: 'triangle', gain: 0.08, filterHz: 1600 }
+      ]
+    },
+    haptic: { pattern: [16], reason: 'switch' as const }
+  },
 
   createInitialState(ctx: { baseSurface: { kind: string; rows?: number; cols?: number } }): ${pascal}State {
     const rows = ctx.baseSurface.rows ?? 8;
@@ -101,6 +112,7 @@ export const ${pascal}Module = {
       rows,
       cols,
       turnSeat: 0,
+      turnsInRound: 0,
       board: Array(rows * cols).fill(null),
       winnerSeat: null
     };
@@ -111,6 +123,7 @@ export const ${pascal}Module = {
       rows: state.rows,
       cols: state.cols,
       turnSeat: state.turnSeat,
+      turnsInRound: state.turnsInRound,
       board: [...state.board],
       winnerSeat: state.winnerSeat
     };
@@ -180,17 +193,20 @@ export const ${pascal}Module = {
 
     const won = hasThree(0, 1) || hasThree(1, 0);
     const full = nextBoard.every((v) => v !== null);
+    // Recommended pacing: switch games after both players complete a turn in the round.
+    const roundCompleted = won || full || state.turnsInRound === 1;
     const nextState: ${pascal}State = {
       ...state,
       board: nextBoard,
       turnSeat: won || full ? state.turnSeat : (seat + 1) % 2,
+      turnsInRound: roundCompleted ? 0 : 1,
       winnerSeat: won ? seat : null
     };
 
     return {
       ok: true as const,
       state: nextState,
-      roundCompleted: true,
+      roundCompleted,
       ...(won
         ? {
             outcome: {
@@ -259,6 +275,39 @@ export default {
   module: ${pascal}Module,
   ui: ${pascal}UiPlugin,
   styles: '',
+  // Optional Chaos Mode links (can target official or other catalog games):
+  // interactions: [
+  //   {
+  //     id: '${rawId}-spark',
+  //     name: { ru: 'Искра', en: 'Spark' },
+  //     description: { ru: 'Описание эффекта', en: 'Effect description' },
+  //     sourceGames: ['${rawId}'],
+  //     targetGames: ['minesweeper'],
+  //     applyEvent(event, statesByGame, ctx) {
+  //       const target = statesByGame.minesweeper;
+  //       if (!target || target.outcome) return { statesByGame, cues: [] };
+  //       return {
+  //         statesByGame,
+  //         cues: [
+  //           {
+  //             gameId: '${rawId}',
+  //             type: 'ixSpark',
+  //             timing: 'immediate',
+  //             banner: {
+  //               text: { ru: 'ИСКРА!', en: 'SPARK!' },
+  //               detailTitle: { ru: 'Хаос · Искра', en: 'Chaos · Spark' },
+  //               detail: { ru: 'Что именно произошло', en: 'What changed' },
+  //               detailDurationMs: 4200,
+  //               color: '#3b97d3',
+  //               style: 'splash',
+  //               durationMs: 880
+  //             }
+  //           }
+  //         ]
+  //       };
+  //     }
+  //   }
+  // ]
   interactions: []
 };
 `;

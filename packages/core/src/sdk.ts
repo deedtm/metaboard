@@ -1,7 +1,7 @@
 import { createRng } from './rng.js';
 import { GameRegistry } from './registry.js';
 import { resolveBaseSurface } from './surface.js';
-import type { GameModule, LocalizedText } from './types.js';
+import type { GameModule, InteractionModule, LocalizedText } from './types.js';
 
 export type GameTier = 'official' | 'community';
 
@@ -62,6 +62,110 @@ export interface GameValidationReport {
 }
 
 const VALID_GAME_ID_RE = /^[a-z0-9][a-z0-9._-]{1,48}$/;
+
+export interface BundleSecurityIssue {
+  code: string;
+  line: number;
+  desc: string;
+}
+
+export const BUNDLE_FORBIDDEN_PATTERNS: ReadonlyArray<{
+  code: string;
+  re: RegExp;
+  desc: string;
+}> = [
+  { code: 'NET_FETCH', re: /\bfetch\s*\(/, desc: 'Network access via fetch()' },
+  { code: 'NET_WS', re: /\bWebSocket\b/, desc: 'Network access via WebSocket' },
+  { code: 'NET_XHR', re: /\bXMLHttpRequest\b/, desc: 'Network access via XMLHttpRequest' },
+  { code: 'CODE_EVAL', re: /\beval\s*\(/, desc: 'Dynamic code execution via eval()' },
+  { code: 'CODE_FUNCTION', re: /\bnew\s+Function\b/, desc: 'Dynamic code execution via new Function()' },
+  { code: 'DOM_COOKIE', re: /document\.cookie\b/, desc: 'Reading/writing cookies' },
+  { code: 'STORAGE_LOCAL', re: /\blocalStorage\b/, desc: 'Accessing localStorage' },
+  { code: 'STORAGE_SESSION', re: /\bsessionStorage\b/, desc: 'Accessing sessionStorage' },
+  { code: 'NAV_OPEN', re: /window\.open\s*\(/, desc: 'Opening popups/redirects' },
+  { code: 'NAV_LOCATION', re: /\b(?:window\.)?location\.(?:href|assign|replace)\b/, desc: 'Mutating page location' },
+  { code: 'NODE_FS', re: /['"](?:node:)?fs['"]/, desc: 'Node filesystem access' },
+  { code: 'NODE_CP', re: /['"](?:node:)?child_process['"]/, desc: 'Spawning processes' },
+  { code: 'PROCESS_ENV', re: /\bprocess\.env\b/, desc: 'Reading environment variables' },
+  { code: 'DYNAMIC_IMPORT', re: /\bimport\s*\(/, desc: 'Dynamic import()' }
+];
+
+export function scanBundleSecurity(sourceText: string): BundleSecurityIssue[] {
+  const issues: BundleSecurityIssue[] = [];
+  const lines = sourceText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*\/\//.test(line)) continue;
+    for (const rule of BUNDLE_FORBIDDEN_PATTERNS) {
+      if (rule.re.test(line)) {
+        issues.push({ code: rule.code, line: i + 1, desc: rule.desc });
+      }
+    }
+  }
+  return issues;
+}
+
+/**
+ * Validates that a Chaos InteractionModule satisfies MetaBoard's contract
+ * without throwing when probed with an unrelated event.
+ */
+export function validateInteractionModule(ix: InteractionModule): GameValidationReport {
+  const errors: GameValidationIssue[] = [];
+  const warnings: GameValidationIssue[] = [];
+  const err = (code: string, message: string) => errors.push({ level: 'error', code, message });
+
+  if (!ix || typeof ix !== 'object') {
+    err('IX_INVALID', 'Interaction entry must be an object');
+    return { ok: false, errors, warnings };
+  }
+  if (typeof ix.id !== 'string' || !VALID_GAME_ID_RE.test(ix.id)) {
+    err('IX_INVALID_ID', `Interaction id "${String(ix.id)}" must match ${VALID_GAME_ID_RE}`);
+  }
+  if (!isLocalizedPair(ix.name)) {
+    err('IX_INVALID_NAME', `Interaction "${String(ix.id)}" needs non-empty name.ru and name.en`);
+  }
+  if (!isLocalizedPair(ix.description)) {
+    err(
+      'IX_INVALID_DESCRIPTION',
+      `Interaction "${String(ix.id)}" needs non-empty description.ru and description.en`
+    );
+  }
+  if (!Array.isArray(ix.sourceGames) || ix.sourceGames.length === 0 || !ix.sourceGames.every(isNonEmptyString)) {
+    err('IX_INVALID_SOURCES', `Interaction "${String(ix.id)}" must declare non-empty sourceGames[]`);
+  }
+  if (!Array.isArray(ix.targetGames) || ix.targetGames.length === 0 || !ix.targetGames.every(isNonEmptyString)) {
+    err('IX_INVALID_TARGETS', `Interaction "${String(ix.id)}" must declare non-empty targetGames[]`);
+  }
+  if (typeof ix.applyEvent !== 'function') {
+    err('IX_MISSING_APPLY', `Interaction "${String(ix.id)}" must implement applyEvent()`);
+  }
+
+  if (errors.length === 0) {
+    try {
+      const probe = ix.applyEvent(
+        { gameId: '__mb_probe__', type: '__mb_probe__', seat: 0 },
+        {},
+        { rng: createRng(42).rng, actionSeq: 1 }
+      );
+      if (
+        !probe ||
+        typeof probe !== 'object' ||
+        typeof probe.statesByGame !== 'object' ||
+        probe.statesByGame === null ||
+        !Array.isArray(probe.cues)
+      ) {
+        err(
+          'IX_BAD_RETURN',
+          `Interaction "${ix.id}" applyEvent() must return { statesByGame, cues[] }`
+        );
+      }
+    } catch (e) {
+      err('IX_PROBE_THREW', `Interaction "${ix.id}" applyEvent() threw on probe event: ${String(e)}`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;

@@ -347,7 +347,7 @@ export function renderCatalogModal(
           if (!currentSaved.some((s) => s.id === item.id)) {
             currentSaved = [
               ...currentSaved,
-              { ...item, source: 'catalog', sandboxOnly: true, savedAt: Date.now() }
+              { ...item, source: 'catalog', sandboxOnly: false, savedAt: Date.now() }
             ];
           }
           syncTabs();
@@ -527,10 +527,17 @@ export function renderCatalogModal(
         nm.textContent = mod ? t(mod.name, lang) : t(item.name, lang);
         tw.appendChild(nm);
 
-        const tag = document.createElement('span');
-        tag.className = 'mb-tier-badge';
-        tag.textContent = t(UI.sandboxOnlyTag, lang);
-        top.append(tw, tag);
+        if (item.source === 'dev') {
+          const tag = document.createElement('span');
+          tag.className = 'mb-tier-badge';
+          tag.textContent = t(UI.sandboxOnlyTag, lang);
+          top.append(tw, tag);
+        } else {
+          const tier = document.createElement('span');
+          tier.className = `mb-tier-badge ${item.tier === 'official' ? 'is-official' : ''}`;
+          tier.textContent = t(item.tier === 'official' ? UI.officialBadge : UI.communityBadge, lang);
+          top.append(tw, tier);
+        }
 
         const meta = document.createElement('div');
         meta.className = 'mb-catalog-card-meta';

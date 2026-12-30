@@ -1,4 +1,4 @@
-import type { MatchConfig, ProjectedMatchState } from '@metaboard/core';
+import type { CatalogGameEntry, MatchConfig, ProjectedMatchState } from '@metaboard/core';
 
 export interface RoomPlayer {
   seat: number | 'spectator';
@@ -34,6 +34,10 @@ export interface RoomSnapshot {
   sessionToken?: string;
   turnDeadlineAt: number | null;
   match: ProjectedMatchState | null;
+  /** Game IDs loaded on the server (official + approved catalog games). */
+  serverGameIds?: string[];
+  /** Approved catalog entries for non-official games currently in room.config.pool. */
+  catalogEntries?: CatalogGameEntry[];
 }
 
 export type ClientPacket =

@@ -14,9 +14,9 @@ Learn by reading real, playable games authored by `MetaBoard` in [`deedtm/metabo
 
 | Level | Game | Demonstrates |
 | --- | --- | --- |
-| **Beginner** | `connect-four` | Minimal grid game, column drop physics, 4-in-a-row win detection, icon & watermark SVG |
-| **Intermediate** | `corners` | `settingsSchema` + `modeRules`, `flipForSeat1`, BFS jump chains, custom HUD, `getSummaryBadge`, sound/haptic cues |
-| **Advanced** | `memory-duel` | 2–6 players, strict secret hiding in `projectState`, traps mode, bonus turns, multiplayer HUD, prefixed CSS styles & transitions |
+| **Beginner** | `connect-four` | Adaptive grid, full `1+1` round pacing, gravity drop & animation, win pulse, turn-entry threat cue, sound/haptic feedback, custom HUD |
+| **Intermediate** | `corners` | `settingsSchema` + `modeRules`, `flipForSeat1`, BFS jump chains, goal-corner shading, custom HUD, cues, and **Chaos link** (`corners-surge` → Minesweeper / Reversi) |
+| **Advanced** | `memory-duel` | 2–6 players, strict secret hiding in `projectState`, traps mode, full-round pacing, inline SVG card glyphs (zero emojis), streaks, and **2 Chaos links** (`memory-insight` → official games & `memory-echo-shift` → Connect Four / Corners) |
 
 > **AI agent skill included:** This repository bundles [`.agents/skills/metaboard-add-game/SKILL.md`](../../.agents/skills/metaboard-add-game/SKILL.md) so AI coding assistants working inside a cloned `deedtm/metaboard` workspace automatically follow the catalog game contract, security rules, validation steps, and PR checklist.
 
@@ -53,6 +53,14 @@ npm run validate-game ./my-game/bundle.mjs
 The validator prints the exact **SHA-256** checksum and verifies:
 - Static security rules (blocks `fetch`, `WebSocket`, `XMLHttpRequest`, `eval`, `new Function`, cookies, storage APIs, redirects, Node fs/process APIs, dynamic `import()`)
 - Runtime `validateGameModule()` smoke tests across `minPlayers` and `maxPlayers` (including spectator projection and invalid-action handling)
+- Runtime `validateInteractionModule()` checks for every Chaos Mode link exported in `bundle.interactions`
+
+## Quality & Pacing Guidelines
+
+- **Recommended turn pacing (optional):** MetaBoard recommends finishing a full round (every seated player takes one turn before switching games, tracked via `turnsInRound`) so matches feel fair and readable. It is a recommendation rather than a strict requirement when a game's mechanics naturally call for another cadence.
+- **Official-grade polish:** Include `switchCue`, action sounds (soft filtered WebAudio), `getTurnEntryCues` for important turn-start states, `getTurnDotStyle`, smooth CSS animations respecting `prefers-reduced-motion`, real nicknames from `ctx.players`, and zero OS emojis.
+- **Icons & watermarks:** `iconSvg` must use pure inline SVG shapes (no `<text>`, `<script>`, `<style>`, or emojis). `watermarkSvg` must contain **only inner SVG primitives** for a `24×24` viewBox (no outer `<svg>` wrapper), using `currentColor`.
+- **Chaos Mode interactions:** Community bundles may export `interactions: InteractionModule[]` alongside `module` and `ui`. Chaos links can target **both official games and other catalog games**. Always guard `!target.outcome`, never remove a critical piece or a player's last life, never leave a game with 0 legal moves, and include `banner.detailTitle`, `banner.detail`, and `detailDurationMs: 4200`.
 
 ## 4. Test Live in Browser Sandbox
 
@@ -60,7 +68,7 @@ The validator prints the exact **SHA-256** checksum and verifies:
 2. Open MetaBoard → **Game catalog** → **Developers**.
 3. Paste the URL and click **Load into Sandbox**.
 
-Your game immediately appears in Sandbox under **Community**.
+Your local dev bundle immediately appears in Sandbox under **Community**. Once approved and published to `deedtm/metaboard-catalog`, games are available **everywhere — both in Online Lobbies and in Sandbox** (the official server verifies SHA-256 and security rules automatically, and joining guests auto-load the game).
 
 ## 5. Publish to the Community Catalog
 

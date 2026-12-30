@@ -1,3 +1,5 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { startMetaBoardServer } from '../apps/server/src/index.js';
@@ -31,7 +33,7 @@ describe('MetaBoard unified server', () => {
   let srv: Awaited<ReturnType<typeof startMetaBoardServer>>;
 
   beforeAll(async () => {
-    srv = await startMetaBoardServer({ host: '127.0.0.1', port: 0, serveStatic: false });
+    srv = await startMetaBoardServer({ host: '127.0.0.1', port: 0, serveStatic: false, catalogUrl: null });
   });
 
   afterAll(async () => {
@@ -434,6 +436,148 @@ describe('MetaBoard unified server', () => {
       ws2.close();
       ws3.close();
       ws4.close();
+    }
+  });
+});
+
+describe('MetaBoard server catalog auto-loading', () => {
+  it('loads SHA-256 verified catalog games + Chaos interactions and serves them in online rooms', async () => {
+    const bundleSource = `
+      const mod = {
+        id: 'mock-tap',
+        name: { ru: 'Тест', en: 'Mock Tap' },
+        description: { ru: 'Тестовая игра', en: 'Mock game' },
+        rules: [{ ru: 'Нажми', en: 'Tap' }],
+        icon: 'mock-tap',
+        accentColor: '#3b82c4',
+        minPlayers: 2,
+        maxPlayers: 2,
+        estimatedRounds: 2,
+        surfaceRequirement: {
+          kind: 'grid',
+          minRows: 4, maxRows: 10, minCols: 4, maxCols: 10,
+          preferredRows: 8, preferredCols: 8, gridStyle: 'plain'
+        },
+        settingsSchema: [],
+        createInitialState: () => ({ turn: 0, turnsInRound: 0, count: 0 }),
+        projectState: (s) => ({ ...s }),
+        getExpectedSeat: (s) => s.turn,
+        applyAction: (s, seat, act) => {
+          if (!act || act.type !== 'tap') return { ok: false, error: 'BAD' };
+          if (seat !== s.turn) return { ok: false, error: 'TURN' };
+          const done = s.turnsInRound === 1;
+          return {
+            ok: true,
+            state: { turn: (seat + 1) % 2, turnsInRound: done ? 0 : 1, count: s.count + 1 },
+            roundCompleted: done,
+            events: [{ gameId: 'mock-tap', type: 'tap', seat }],
+            cues: []
+          };
+        }
+      };
+      const ix = {
+        id: 'mock-tap-spark',
+        name: { ru: 'Искра', en: 'Spark' },
+        description: { ru: 'Тестовый хаос', en: 'Mock chaos' },
+        sourceGames: ['mock-tap'],
+        targetGames: ['minesweeper'],
+        applyEvent: (_ev, statesByGame) => ({ statesByGame, cues: [] })
+      };
+      export default { module: mod, ui: { id: 'mock-tap', renderIcon: () => null }, styles: '', interactions: [ix] };
+    `;
+    const sha256 = crypto.createHash('sha256').update(bundleSource).digest('hex');
+
+    let mockPort = 0;
+    const mockServer = http.createServer((req, res) => {
+      if (req.url === '/bundle.mjs') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        res.end(bundleSource);
+        return;
+      }
+      if (req.url === '/index.json') {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            schemaVersion: 1,
+            updatedAt: new Date().toISOString(),
+            totalCount: 1,
+            games: [
+              {
+                id: 'mock-tap',
+                version: '1.0.0',
+                name: { ru: 'Тест', en: 'Mock Tap' },
+                description: { ru: 'Тест', en: 'Test' },
+                author: { name: 'MetaBoard', handle: 'metaboard', verified: true },
+                tags: ['grid'],
+                minPlayers: 2,
+                maxPlayers: 2,
+                surfaceKind: 'grid',
+                accentColor: '#3b82c4',
+                bundleUrl: `http://127.0.0.1:${mockPort}/bundle.mjs`,
+                sha256,
+                downloads: 0,
+                tier: 'community',
+                publishedAt: new Date().toISOString()
+              }
+            ]
+          })
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', () => r()));
+    mockPort = (mockServer.address() as { port: number }).port;
+
+    const srv = await startMetaBoardServer({
+      host: '127.0.0.1',
+      port: 0,
+      serveStatic: false,
+      catalogUrl: `http://127.0.0.1:${mockPort}/index.json`
+    });
+    const ws1 = new WebSocket(`ws://127.0.0.1:${srv.port}`);
+    const ws2 = new WebSocket(`ws://127.0.0.1:${srv.port}`);
+
+    try {
+      await Promise.all([
+        new Promise<void>((r) => ws1.once('open', () => r())),
+        new Promise<void>((r) => ws2.once('open', () => r()))
+      ]);
+
+      const pCreated = waitForPacket(ws1, (p) => p.type === 'room_state');
+      ws1.send(
+        JSON.stringify({
+          type: 'create_room',
+          nickname: 'Host',
+          config: { pool: ['mock-tap', 'minesweeper'], dependentMode: true }
+        })
+      );
+      const created = (await pCreated) as Extract<ServerPacket, { type: 'room_state' }>;
+      expect(created.room.config.pool).toEqual(['mock-tap', 'minesweeper']);
+      expect(created.room.serverGameIds).toContain('mock-tap');
+      expect(created.room.catalogEntries?.map((e) => e.id)).toEqual(['mock-tap']);
+
+      const health = (await (await fetch(`http://127.0.0.1:${srv.port}/health`)).json()) as {
+        catalogGames: string[];
+        interactions: string[];
+      };
+      expect(health.catalogGames).toContain('mock-tap');
+      expect(health.interactions).toContain('mock-tap-spark');
+
+      const pJoined = waitForPacket(ws2, (p) => p.type === 'room_state' && p.room.players.length === 2);
+      ws2.send(JSON.stringify({ type: 'join_room', code: created.room.code, nickname: 'Guest' }));
+      const joined = (await pJoined) as Extract<ServerPacket, { type: 'room_state' }>;
+      expect(joined.room.catalogEntries?.[0]?.sha256).toBe(sha256);
+
+      const pStart = waitForPacket(ws1, (p) => p.type === 'room_state' && p.room.phase === 'playing');
+      ws1.send(JSON.stringify({ type: 'start_match' }));
+      await pStart;
+    } finally {
+      ws1.close();
+      ws2.close();
+      await srv.close();
+      await new Promise<void>((r) => mockServer.close(() => r()));
     }
   });
 });

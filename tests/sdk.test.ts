@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultGameRegistry,
+  scanBundleSecurity,
   validateGameModule,
-  type GameModule
+  validateInteractionModule,
+  type GameModule,
+  type InteractionModule
 } from '@metaboard/core';
 
 describe('validateGameModule', () => {
@@ -88,5 +91,44 @@ describe('validateGameModule', () => {
     const report = validateGameModule(throwing);
     expect(report.ok).toBe(false);
     expect(report.errors.map((e) => e.code)).toContain('BAD_ACTION_THREW');
+  });
+});
+
+describe('validateInteractionModule & scanBundleSecurity', () => {
+  it('validates a well-formed Chaos interaction and rejects broken ones', () => {
+    const valid: InteractionModule = {
+      id: 'sample-spark',
+      name: { ru: 'Искра', en: 'Spark' },
+      description: { ru: 'Описание', en: 'Desc' },
+      sourceGames: ['a'],
+      targetGames: ['b'],
+      applyEvent: (_ev, statesByGame) => ({ statesByGame, cues: [] })
+    };
+    expect(validateInteractionModule(valid).ok).toBe(true);
+
+    const broken = {
+      id: 'INVALID ID',
+      name: { ru: '', en: '' },
+      description: { ru: '', en: '' },
+      sourceGames: [],
+      targetGames: ['b'],
+      applyEvent: () => {
+        throw new Error('boom');
+      }
+    } as unknown as InteractionModule;
+    const badReport = validateInteractionModule(broken);
+    expect(badReport.ok).toBe(false);
+    expect(badReport.errors.map((e) => e.code)).toContain('IX_INVALID_ID');
+    expect(badReport.errors.map((e) => e.code)).toContain('IX_INVALID_SOURCES');
+  });
+
+  it('flags forbidden APIs while ignoring pure comment lines', () => {
+    const clean = `// fetch("https://example.com")\nexport const x = 1;`;
+    expect(scanBundleSecurity(clean)).toEqual([]);
+
+    const unsafe = `const data = localStorage.getItem('x');\nfetch('https://evil.example');`;
+    const codes = scanBundleSecurity(unsafe).map((i) => i.code);
+    expect(codes).toContain('STORAGE_LOCAL');
+    expect(codes).toContain('NET_FETCH');
   });
 });
