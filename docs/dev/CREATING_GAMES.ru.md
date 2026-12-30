@@ -18,9 +18,16 @@
 | **Средняя** | `corners` | `settingsSchema` + `modeRules`, `flipForSeat1`, цепочки прыжков BFS, свой HUD, `getSummaryBadge`, звуки и вибрация |
 | **Сложная** | `memory-duel` | 2–6 игроков, строгое сокрытие карточек в `projectState`, режим с ловушками, доп. ход, счётчик игроков, префиксированные стили и плавные переходы |
 
-## 1. Создай заготовку
+> **Скилл для ИИ-агентов в комплекте:** В репозитории лежит [`.agents/skills/metaboard-add-game/SKILL.md`](../../.agents/skills/metaboard-add-game/SKILL.md) — если разрабатывать игру с ИИ-ассистентом прямо внутри склонированного `deedtm/metaboard`, он автоматически следует контракту каталога, правилам безопасности, проверкам и чеклисту PR.
+
+## 1. Склонируй репозиторий и создай заготовку
+
+Начни с клона `deedtm/metaboard` и сборки `@metaboard/core`, чтобы валидатор прогонял полную проверку контракта:
 
 ```bash
+git clone https://github.com/deedtm/metaboard.git
+cd metaboard
+npm ci && npm run build:packages
 npm run create-game my-game
 ```
 
@@ -38,8 +45,6 @@ npx esbuild ./my-game/index.ts --bundle --format=esm --platform=neutral --target
 ```
 
 ## 3. Проверь безопасность и контракт
-
-Сначала убедись, что в `deedtm/metaboard` собран пакет `@metaboard/core` (`npm ci && npm run build:packages`), иначе проверка контракта будет пропущена с предупреждением:
 
 ```bash
 npm run validate-game ./my-game/bundle.mjs

@@ -18,9 +18,16 @@ Learn by reading real, playable games authored by `MetaBoard` in [`deedtm/metabo
 | **Intermediate** | `corners` | `settingsSchema` + `modeRules`, `flipForSeat1`, BFS jump chains, custom HUD, `getSummaryBadge`, sound/haptic cues |
 | **Advanced** | `memory-duel` | 2–6 players, strict secret hiding in `projectState`, traps mode, bonus turns, multiplayer HUD, prefixed CSS styles & transitions |
 
-## 1. Scaffold a New Game
+> **AI agent skill included:** This repository bundles [`.agents/skills/metaboard-add-game/SKILL.md`](../../.agents/skills/metaboard-add-game/SKILL.md) so AI coding assistants working inside a cloned `deedtm/metaboard` workspace automatically follow the catalog game contract, security rules, validation steps, and PR checklist.
+
+## 1. Clone & Scaffold a New Game
+
+Start by cloning `deedtm/metaboard` and building `@metaboard/core` so validation tools run full contract checks:
 
 ```bash
+git clone https://github.com/deedtm/metaboard.git
+cd metaboard
+npm ci && npm run build:packages
 npm run create-game my-game
 ```
 
@@ -38,8 +45,6 @@ npx esbuild ./my-game/index.ts --bundle --format=esm --platform=neutral --target
 ```
 
 ## 3. Validate Security & Contract
-
-First make sure `@metaboard/core` is built inside `deedtm/metaboard` (`npm ci && npm run build:packages`), otherwise runtime contract checks are skipped with a warning:
 
 ```bash
 npm run validate-game ./my-game/bundle.mjs
