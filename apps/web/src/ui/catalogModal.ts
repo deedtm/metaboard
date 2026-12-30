@@ -1,4 +1,9 @@
-import type { CatalogGameEntry, GameRegistry, InteractionRegistry } from '@metaboard/core';
+import type {
+  CatalogGameEntry,
+  GamePackAuthor,
+  GameRegistry,
+  InteractionRegistry
+} from '@metaboard/core';
 import {
   clearStaticCatalogCache,
   createDefaultCatalogQuery,
@@ -24,6 +29,62 @@ export interface CatalogModalCallbacks {
   onClose(): void;
 }
 
+const BLOCKED_SVG_TAGS = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed', 'style', 'link']);
+
+function sanitizeSvgNode(el: Element): void {
+  for (const child of [...el.children]) {
+    const tag = child.tagName.toLowerCase();
+    if (BLOCKED_SVG_TAGS.has(tag)) {
+      child.remove();
+      continue;
+    }
+    if (tag === 'use') {
+      const href = child.getAttribute('href') || child.getAttribute('xlink:href') || '';
+      if (href && !href.startsWith('#')) {
+        child.remove();
+        continue;
+      }
+    }
+    for (const attr of [...child.attributes]) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim().toLowerCase();
+      if (name.startsWith('on') || val.startsWith('javascript:') || val.startsWith('data:')) {
+        child.removeAttribute(attr.name);
+      }
+    }
+    sanitizeSvgNode(child);
+  }
+}
+
+function renderSafeCatalogIcon(iconSvg: string | undefined, size = 30): HTMLElement | null {
+  if (!iconSvg || !iconSvg.trim()) return null;
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(iconSvg, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || root.tagName.toLowerCase() !== 'svg') return null;
+    for (const attr of [...root.attributes]) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim().toLowerCase();
+      if (name.startsWith('on') || val.startsWith('javascript:') || val.startsWith('data:')) {
+        root.removeAttribute(attr.name);
+      }
+    }
+    sanitizeSvgNode(root);
+    root.setAttribute('width', String(size));
+    root.setAttribute('height', String(size));
+    root.setAttribute('aria-hidden', 'true');
+    const wrap = document.createElement('span');
+    wrap.className = 'mb-catalog-icon';
+    wrap.style.width = `${size}px`;
+    wrap.style.height = `${size}px`;
+    wrap.appendChild(document.importNode(root, true));
+    return wrap;
+  } catch {
+    return null;
+  }
+}
+
 export function renderCatalogModal(
   savedGames: readonly SavedCommunityGame[],
   loadErrors: Readonly<Record<string, string>>,
@@ -38,11 +99,13 @@ export function renderCatalogModal(
   let catalogUrl = getDefaultCatalogUrl();
   let query: CatalogQueryState = createDefaultCatalogQuery();
   let browseItems: CatalogGameEntry[] = [];
+  let availableAuthors: GamePackAuthor[] = [];
   let browseHasMore = false;
   let browseLoading = false;
   let browseError: string | null = null;
   let currentSaved = [...savedGames];
   let fetchSeq = 0;
+  let authorSelectEl: HTMLSelectElement | null = null;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'mb-modal-backdrop';
@@ -122,6 +185,32 @@ export function renderCatalogModal(
     return String(n);
   };
 
+  const formatTagLabel = (tag: string): string => {
+    const key = tag.toLowerCase();
+    if (key === 'beginner') return t(UI.difficultyBeginner, lang);
+    if (key === 'intermediate') return t(UI.difficultyIntermediate, lang);
+    if (key === 'advanced') return t(UI.difficultyAdvanced, lang);
+    return tag;
+  };
+
+  const syncAuthorSelect = () => {
+    if (!authorSelectEl) return;
+    authorSelectEl.innerHTML = '';
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = t(UI.catalogAuthorAll, lang);
+    allOpt.selected = !query.author;
+    authorSelectEl.appendChild(allOpt);
+    for (const a of availableAuthors) {
+      const value = a.handle || a.name;
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = a.verified ? `✓ ${a.name}` : a.name;
+      opt.selected = query.author.toLowerCase() === value.toLowerCase();
+      authorSelectEl.appendChild(opt);
+    }
+  };
+
   const renderBrowseGrid = (container: HTMLElement) => {
     container.innerHTML = '';
     if (!catalogUrl) {
@@ -183,21 +272,64 @@ export function renderCatalogModal(
 
       const top = document.createElement('div');
       top.className = 'mb-catalog-card-top';
-      const titleEl = document.createElement('div');
-      titleEl.className = 'mb-catalog-card-title';
-      titleEl.textContent = t(item.name, lang);
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'mb-catalog-card-title';
+      const safeIcon = renderSafeCatalogIcon(item.iconSvg, 30);
+      if (safeIcon) titleWrap.appendChild(safeIcon);
+      const titleTxt = document.createElement('span');
+      titleTxt.textContent = t(item.name, lang);
+      titleWrap.appendChild(titleTxt);
       const tier = document.createElement('span');
       tier.className = `mb-tier-badge ${item.tier === 'official' ? 'is-official' : ''}`;
       tier.textContent = t(item.tier === 'official' ? UI.officialBadge : UI.communityBadge, lang);
-      top.append(titleEl, tier);
+      top.append(titleWrap, tier);
 
       const meta = document.createElement('div');
-      meta.className = 'mb-catalog-card-meta';
-      meta.textContent = `${item.author.name} · ${item.minPlayers}–${item.maxPlayers} · ${formatDownloads(item.downloads)} ${t(UI.downloadsShort, lang)}`;
+      meta.className = 'mb-catalog-card-meta-row';
+      const authorVal = item.author.handle || item.author.name;
+      const authorBtn = document.createElement('button');
+      authorBtn.type = 'button';
+      authorBtn.className = `mb-author-pill ${item.author.verified ? 'is-verified' : ''}`;
+      authorBtn.dataset.authorFilter = authorVal;
+      authorBtn.title = item.author.verified ? t(UI.catalogVerifiedAuthor, lang) : item.author.name;
+      if (item.author.verified) {
+        authorBtn.appendChild(createIcon('shield', 12));
+      }
+      const authorLbl = document.createElement('span');
+      authorLbl.textContent = item.author.name;
+      authorBtn.appendChild(authorLbl);
+      authorBtn.addEventListener('click', () => {
+        playUiTap(prefs.soundEnabled);
+        const nextAuthor =
+          query.author.toLowerCase() === authorVal.toLowerCase() ? '' : authorVal;
+        query = { ...query, author: nextAuthor, page: 1 };
+        syncAuthorSelect();
+        loadBrowsePage(true, container);
+      });
+
+      const stats = document.createElement('span');
+      stats.className = 'mb-catalog-card-meta';
+      const playersLabel =
+        item.minPlayers === item.maxPlayers
+          ? String(item.minPlayers)
+          : `${item.minPlayers}–${item.maxPlayers}`;
+      stats.textContent = `${playersLabel} · ${formatDownloads(item.downloads)} ${t(UI.downloadsShort, lang)}`;
+      meta.append(authorBtn, stats);
 
       const desc = document.createElement('div');
       desc.className = 'mb-catalog-card-desc';
       desc.textContent = t(item.description, lang);
+
+      const tagsWrap = document.createElement('div');
+      tagsWrap.className = 'mb-catalog-tags';
+      for (const tg of item.tags.slice(0, 4)) {
+        const tgEl = document.createElement('span');
+        const lower = tg.toLowerCase();
+        const isDiff = lower === 'beginner' || lower === 'intermediate' || lower === 'advanced';
+        tgEl.className = `mb-catalog-tag ${isDiff ? `is-${lower}` : ''}`;
+        tgEl.textContent = formatTagLabel(tg);
+        tagsWrap.appendChild(tgEl);
+      }
 
       const act = document.createElement('button');
       act.type = 'button';
@@ -227,7 +359,7 @@ export function renderCatalogModal(
         }
       });
 
-      card.append(top, meta, desc, act);
+      card.append(top, meta, desc, ...(item.tags.length > 0 ? [tagsWrap] : []), act);
       grid.appendChild(card);
     }
     container.appendChild(grid);
@@ -258,6 +390,10 @@ export function renderCatalogModal(
         if (seq !== fetchSeq) return;
         browseItems = res.items;
         browseHasMore = res.hasMore;
+        if (res.availableAuthors) {
+          availableAuthors = res.availableAuthors;
+          syncAuthorSelect();
+        }
         browseLoading = false;
         const target = existingGrid ?? body.querySelector<HTMLElement>('.mb-catalog-results');
         if (target) renderBrowseGrid(target);
@@ -311,6 +447,12 @@ export function renderCatalogModal(
         surfSel.appendChild(opt);
       }
 
+      const authorSel = document.createElement('select');
+      authorSel.className = 'mb-select mb-catalog-select mb-catalog-author-select';
+      authorSel.setAttribute('aria-label', t(UI.catalogFilterByAuthorAria, lang));
+      authorSelectEl = authorSel;
+      syncAuthorSelect();
+
       const results = document.createElement('div');
       results.className = 'mb-catalog-results';
 
@@ -330,9 +472,13 @@ export function renderCatalogModal(
         };
         loadBrowsePage(true, results);
       });
+      authorSel.addEventListener('change', () => {
+        query = { ...query, author: authorSel.value, page: 1 };
+        loadBrowsePage(true, results);
+      });
 
       if (catalogUrl) {
-        controls.append(search, sortSel, surfSel);
+        controls.append(search, authorSel, sortSel, surfSel);
         body.appendChild(controls);
       }
       body.appendChild(results);

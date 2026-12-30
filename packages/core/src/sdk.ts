@@ -7,7 +7,9 @@ export type GameTier = 'official' | 'community';
 
 export interface GamePackAuthor {
   name: string;
+  handle?: string;
   url?: string;
+  verified?: boolean;
 }
 
 export interface GamePackManifest {

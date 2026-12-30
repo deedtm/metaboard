@@ -90,4 +90,42 @@ describe('filterAndPaginateCatalog', () => {
       Date.parse(res.items[1].publishedAt)
     );
   });
+
+  it('filters by author handle/name and lists verified authors first', () => {
+    const authored: CatalogGameEntry[] = [
+      {
+        ...games[0],
+        id: 'g-zeta',
+        author: { name: 'Zeta', handle: 'zeta-dev' }
+      },
+      {
+        ...games[1],
+        id: 'g-mb',
+        author: { name: 'MetaBoard', handle: 'metaboard', verified: true }
+      },
+      {
+        ...games[2],
+        id: 'g-alpha',
+        author: { name: 'Alpha', handle: 'alpha-dev' }
+      }
+    ];
+    const all = filterAndPaginateCatalog(authored, createDefaultCatalogQuery());
+    expect(all.availableAuthors?.map((a) => a.handle)).toEqual([
+      'metaboard',
+      'alpha-dev',
+      'zeta-dev'
+    ]);
+
+    const byHandle = filterAndPaginateCatalog(authored, {
+      ...createDefaultCatalogQuery(),
+      author: 'metaboard'
+    });
+    expect(byHandle.items.map((g) => g.id)).toEqual(['g-mb']);
+
+    const byName = filterAndPaginateCatalog(authored, {
+      ...createDefaultCatalogQuery(),
+      author: 'Zeta'
+    });
+    expect(byName.items.map((g) => g.id)).toEqual(['g-zeta']);
+  });
 });

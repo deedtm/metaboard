@@ -30,6 +30,7 @@ const manifest = {
   version: '0.1.0',
   author: {
     name: 'Your Name',
+    handle: 'your-handle',
     url: 'https://github.com/your-handle'
   },
   license: 'GPL-3.0-or-later',
@@ -291,7 +292,7 @@ npm run validate-game ${targetArg ?? `./${rawId}`}
 ## Submission
 1. Bundle \`index.ts\` into a single ESM \`.mjs\` file (e.g. via \`esbuild\` or \`vite build\`).
 2. Compute its SHA-256 checksum.
-3. Open a PR in the separate MetaBoard community catalog repository with your manifest & bundle URL.
+3. Open a PR in [\`deedtm/metaboard-catalog\`](https://github.com/deedtm/metaboard-catalog) with your manifest & bundle URL.
 `;
 
 fs.writeFileSync(path.join(targetDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');

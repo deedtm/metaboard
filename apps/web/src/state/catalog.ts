@@ -3,6 +3,7 @@ import {
   type CatalogGameEntry,
   type CatalogIndex,
   type GameModule,
+  type GamePackAuthor,
   type GameRegistry,
   type InteractionModule,
   type InteractionRegistry
@@ -32,6 +33,7 @@ export interface CatalogQueryState {
   sort: 'popular' | 'newest';
   players: 'any' | '2' | '3+';
   surface: 'any' | 'grid' | 'intersections' | 'overlay';
+  author: string;
   tag: string;
   page: number;
   pageSize: number;
@@ -41,7 +43,11 @@ export interface CatalogPageResult {
   items: CatalogGameEntry[];
   total: number;
   hasMore: boolean;
+  availableAuthors?: GamePackAuthor[];
 }
+
+export const DEFAULT_OFFICIAL_CATALOG_URL =
+  'https://deedtm.github.io/metaboard-catalog/index.json';
 
 const SAVED_GAMES_KEY = 'metaboard_saved_games_v1';
 const CATALOG_URL_KEY = 'metaboard_catalog_url_v1';
@@ -55,6 +61,7 @@ export function createDefaultCatalogQuery(): CatalogQueryState {
     sort: 'popular',
     players: 'any',
     surface: 'any',
+    author: '',
     tag: '',
     page: 1,
     pageSize: 12
@@ -70,7 +77,8 @@ export function getDefaultCatalogUrl(): string {
   }
   const envUrl = (import.meta as { env?: Record<string, string | undefined> }).env
     ?.VITE_CATALOG_URL;
-  return envUrl ? envUrl.trim() : '';
+  if (envUrl && envUrl.trim()) return envUrl.trim();
+  return DEFAULT_OFFICIAL_CATALOG_URL;
 }
 
 export function saveCustomCatalogUrl(url: string): void {
@@ -111,18 +119,43 @@ export function saveSavedGames(list: readonly SavedCommunityGame[]): void {
   }
 }
 
+export function collectCatalogAuthors(games: readonly CatalogGameEntry[]): GamePackAuthor[] {
+  const byKey = new Map<string, GamePackAuthor>();
+  for (const g of games) {
+    const key = (g.author.handle || g.author.name).trim().toLowerCase();
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (!prev || (!prev.verified && g.author.verified)) {
+      byKey.set(key, g.author);
+    }
+  }
+  return [...byKey.values()].sort((a, b) => {
+    if (Boolean(a.verified) !== Boolean(b.verified)) {
+      return a.verified ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export function filterAndPaginateCatalog(
   games: readonly CatalogGameEntry[],
   query: CatalogQueryState
 ): CatalogPageResult {
   const q = query.query.trim().toLowerCase();
   const tagFilter = query.tag.trim().toLowerCase();
+  const authorFilter = query.author.trim().toLowerCase();
+  const availableAuthors = collectCatalogAuthors(games);
 
   const filtered = games.filter((g) => {
     if (query.players === '2' && g.maxPlayers !== 2) return false;
     if (query.players === '3+' && g.maxPlayers < 3) return false;
     if (query.surface !== 'any' && g.surfaceKind !== query.surface) return false;
     if (tagFilter && !g.tags.some((t) => t.toLowerCase() === tagFilter)) return false;
+    if (authorFilter) {
+      const aHandle = (g.author.handle || '').toLowerCase();
+      const aName = g.author.name.toLowerCase();
+      if (aHandle !== authorFilter && aName !== authorFilter) return false;
+    }
     if (q) {
       const hay = [
         g.id,
@@ -131,6 +164,7 @@ export function filterAndPaginateCatalog(
         g.description.ru,
         g.description.en,
         g.author.name,
+        g.author.handle ?? '',
         ...g.tags
       ];
       if (!hay.some((s) => s.toLowerCase().includes(q))) return false;
@@ -152,7 +186,8 @@ export function filterAndPaginateCatalog(
   return {
     items,
     total: sorted.length,
-    hasMore: items.length < sorted.length
+    hasMore: items.length < sorted.length,
+    availableAuthors
   };
 }
 
@@ -197,6 +232,7 @@ export async function fetchCatalogPage(
     apiUrl.searchParams.set('sort', query.sort);
     if (query.players !== 'any') apiUrl.searchParams.set('players', query.players);
     if (query.surface !== 'any') apiUrl.searchParams.set('surface', query.surface);
+    if (query.author.trim()) apiUrl.searchParams.set('author', query.author.trim());
     if (query.tag.trim()) apiUrl.searchParams.set('tag', query.tag.trim());
     apiUrl.searchParams.set('page', '1');
     apiUrl.searchParams.set('limit', String(Math.max(1, query.page) * query.pageSize));
@@ -213,7 +249,8 @@ export async function fetchCatalogPage(
     return {
       items,
       total,
-      hasMore: items.length < total
+      hasMore: items.length < total,
+      availableAuthors: collectCatalogAuthors(items)
     };
   } finally {
     clearTimeout(timer);

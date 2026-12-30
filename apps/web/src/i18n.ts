@@ -580,6 +580,30 @@ export const UI = {
     ru: 'Карты / стол',
     en: 'Cards / table'
   },
+  catalogAuthorAll: {
+    ru: 'Все авторы',
+    en: 'All authors'
+  },
+  catalogVerifiedAuthor: {
+    ru: 'Официальный автор',
+    en: 'Verified author'
+  },
+  catalogFilterByAuthorAria: {
+    ru: 'Фильтр по автору',
+    en: 'Filter by author'
+  },
+  difficultyBeginner: {
+    ru: 'Простая',
+    en: 'Beginner'
+  },
+  difficultyIntermediate: {
+    ru: 'Средняя',
+    en: 'Intermediate'
+  },
+  difficultyAdvanced: {
+    ru: 'Сложная',
+    en: 'Advanced'
+  },
   revealHand: {
     ru: 'Показать карты',
     en: 'Show cards'
