@@ -1,0 +1,248 @@
+import { createRng } from './rng.js';
+import { GameRegistry } from './registry.js';
+import { resolveBaseSurface } from './surface.js';
+import type { GameModule, LocalizedText } from './types.js';
+
+export type GameTier = 'official' | 'community';
+
+export interface GamePackAuthor {
+  name: string;
+  url?: string;
+}
+
+export interface GamePackManifest {
+  id: string;
+  version: string;
+  author: GamePackAuthor;
+  license?: string;
+  tags: string[];
+  tier?: GameTier;
+  minCoreVersion?: string;
+}
+
+export interface CatalogGameEntry {
+  id: string;
+  version: string;
+  name: LocalizedText;
+  description: LocalizedText;
+  author: GamePackAuthor;
+  tags: string[];
+  minPlayers: number;
+  maxPlayers: number;
+  surfaceKind: 'grid' | 'intersections' | 'overlay' | 'custom';
+  accentColor: string;
+  iconSvg?: string;
+  bundleUrl: string;
+  sha256?: string;
+  downloads: number;
+  tier: GameTier;
+  publishedAt: string;
+}
+
+export interface CatalogIndex {
+  schemaVersion: 1;
+  catalogName?: string;
+  updatedAt: string;
+  totalCount?: number;
+  games: CatalogGameEntry[];
+}
+
+export interface GameValidationIssue {
+  level: 'error' | 'warning';
+  code: string;
+  message: string;
+}
+
+export interface GameValidationReport {
+  ok: boolean;
+  errors: GameValidationIssue[];
+  warnings: GameValidationIssue[];
+}
+
+const VALID_GAME_ID_RE = /^[a-z0-9][a-z0-9._-]{1,48}$/;
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.trim().length > 0;
+}
+
+function isLocalizedPair(v: unknown): v is LocalizedText {
+  if (!v || typeof v !== 'object') return false;
+  const pair = v as Partial<LocalizedText>;
+  return isNonEmptyString(pair.ru) && isNonEmptyString(pair.en);
+}
+
+/**
+ * Validates that a GameModule (official or community) satisfies MetaBoard's
+ * unified runtime contract without throwing on malformed input or actions.
+ */
+export function validateGameModule(mod: GameModule<any, any>): GameValidationReport {
+  const errors: GameValidationIssue[] = [];
+  const warnings: GameValidationIssue[] = [];
+  const err = (code: string, message: string) => errors.push({ level: 'error', code, message });
+  const warn = (code: string, message: string) => warnings.push({ level: 'warning', code, message });
+
+  if (!mod || typeof mod !== 'object') {
+    err('INVALID_MODULE', 'Module export must be an object');
+    return { ok: false, errors, warnings };
+  }
+
+  if (typeof mod.id !== 'string' || !VALID_GAME_ID_RE.test(mod.id)) {
+    err('INVALID_ID', `Game id "${String(mod.id)}" must match ${VALID_GAME_ID_RE}`);
+  }
+  if (!isLocalizedPair(mod.name)) {
+    err('INVALID_NAME', 'name.ru and name.en must be non-empty strings');
+  }
+  if (!isLocalizedPair(mod.description)) {
+    err('INVALID_DESCRIPTION', 'description.ru and description.en must be non-empty strings');
+  }
+  if (!Number.isInteger(mod.minPlayers) || mod.minPlayers < 2 || mod.minPlayers > 6) {
+    err('INVALID_MIN_PLAYERS', 'minPlayers must be an integer between 2 and 6');
+  }
+  if (
+    !Number.isInteger(mod.maxPlayers) ||
+    mod.maxPlayers < mod.minPlayers ||
+    mod.maxPlayers > 6
+  ) {
+    err('INVALID_MAX_PLAYERS', 'maxPlayers must be an integer between minPlayers and 6');
+  }
+  if (!Number.isFinite(mod.estimatedRounds) || mod.estimatedRounds < 1) {
+    err('INVALID_ESTIMATED_ROUNDS', 'estimatedRounds must be >= 1');
+  }
+  if (!isNonEmptyString(mod.accentColor)) {
+    warn('MISSING_ACCENT_COLOR', 'accentColor is recommended for cohesive UI theming');
+  }
+
+  const hasRules =
+    (Array.isArray(mod.rules) && mod.rules.length > 0) || typeof mod.getRules === 'function';
+  if (!hasRules) {
+    warn('MISSING_RULES', 'Provide rules[] or getRules() so players can read how to play');
+  }
+
+  const req = mod.surfaceRequirement;
+  if (!req || typeof req !== 'object') {
+    err('INVALID_SURFACE', 'surfaceRequirement is required');
+  } else if (req.kind === 'grid') {
+    if (
+      req.minRows < 1 ||
+      req.minCols < 1 ||
+      req.maxRows < req.minRows ||
+      req.maxCols < req.minCols ||
+      req.preferredRows < req.minRows ||
+      req.preferredRows > req.maxRows ||
+      req.preferredCols < req.minCols ||
+      req.preferredCols > req.maxCols
+    ) {
+      err('INVALID_GRID_BOUNDS', 'Grid surfaceRequirement bounds are inconsistent');
+    }
+  } else if (req.kind === 'intersections') {
+    if (req.rows < 2 || req.cols < 2) {
+      err('INVALID_INTERSECTIONS', 'Intersections surfaceRequirement must be at least 2x2');
+    }
+  } else if (req.kind !== 'overlay' && req.kind !== 'custom') {
+    err('INVALID_SURFACE_KIND', `Unknown surfaceRequirement.kind: "${String((req as { kind?: unknown }).kind)}"`);
+  }
+
+  if (!Array.isArray(mod.settingsSchema)) {
+    err('INVALID_SETTINGS_SCHEMA', 'settingsSchema must be an array');
+  } else {
+    const keys = new Set<string>();
+    for (const def of mod.settingsSchema) {
+      if (!isNonEmptyString(def.key) || keys.has(def.key)) {
+        err('INVALID_SETTING_KEY', `Duplicate or empty setting key "${String(def.key)}"`);
+      }
+      keys.add(def.key);
+      if (!isLocalizedPair(def.label)) {
+        err('INVALID_SETTING_LABEL', `Setting "${def.key}" needs non-empty label.ru and label.en`);
+      }
+      if (def.type === 'select' && (!Array.isArray(def.options) || def.options.length === 0)) {
+        err('INVALID_SETTING_OPTIONS', `Select setting "${def.key}" must have options[]`);
+      }
+    }
+  }
+
+  for (const fnName of ['createInitialState', 'projectState', 'getExpectedSeat', 'applyAction'] as const) {
+    if (typeof mod[fnName] !== 'function') {
+      err('MISSING_METHOD', `Missing required method: ${fnName}()`);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors, warnings };
+  }
+
+  // Runtime smoke check across minPlayers (and maxPlayers if distinct)
+  const tempRegistry = new GameRegistry().register(mod);
+  const surfaceRes = resolveBaseSurface([mod.id], tempRegistry);
+  if (!surfaceRes.ok) {
+    err('SURFACE_UNRESOLVABLE', `Cannot resolve standalone surface: ${surfaceRes.reason.en}`);
+    return { ok: false, errors, warnings };
+  }
+
+  const resolvedSettings = tempRegistry.resolveSettings(mod.id);
+  const playerCounts =
+    mod.maxPlayers > mod.minPlayers ? [mod.minPlayers, mod.maxPlayers] : [mod.minPlayers];
+
+  for (const playerCount of playerCounts) {
+    let state: unknown;
+    try {
+      state = mod.createInitialState({
+        playerCount,
+        settings: resolvedSettings,
+        baseSurface: surfaceRes.surface,
+        rng: createRng(1337 + playerCount).rng,
+        actionSeq: 0
+      });
+    } catch (e) {
+      err('CREATE_STATE_THREW', `createInitialState(${playerCount}P) threw: ${String(e)}`);
+      continue;
+    }
+
+    try {
+      const expected = mod.getExpectedSeat(state);
+      if (!Number.isInteger(expected) || expected < 0 || expected >= playerCount) {
+        err(
+          'INVALID_EXPECTED_SEAT',
+          `getExpectedSeat(${playerCount}P) returned ${String(expected)} outside [0, ${playerCount - 1}]`
+        );
+      }
+    } catch (e) {
+      err('EXPECTED_SEAT_THREW', `getExpectedSeat(${playerCount}P) threw: ${String(e)}`);
+    }
+
+    const viewers: Array<number | 'spectator'> = [
+      ...Array.from({ length: playerCount }, (_, i) => i),
+      'spectator'
+    ];
+    for (const viewer of viewers) {
+      try {
+        const pub = mod.projectState(state, viewer);
+        if (pub === undefined) {
+          err('PROJECT_UNDEFINED', `projectState(${playerCount}P, ${String(viewer)}) returned undefined`);
+        } else if (typeof mod.getBoardItems === 'function') {
+          const items = mod.getBoardItems(pub);
+          if (!Array.isArray(items)) {
+            err('BOARD_ITEMS_NOT_ARRAY', `getBoardItems(${playerCount}P) must return an array`);
+          }
+        }
+      } catch (e) {
+        err('PROJECT_THREW', `projectState(${playerCount}P, ${String(viewer)}) threw: ${String(e)}`);
+      }
+    }
+
+    try {
+      const badRes = mod.applyAction(
+        state,
+        0,
+        { type: '__mb_probe_invalid__' },
+        { rng: createRng(42).rng, actionSeq: 1 }
+      );
+      if (!badRes || badRes.ok !== false) {
+        err('BAD_ACTION_ACCEPTED', `applyAction(${playerCount}P) must return { ok: false } for unknown action`);
+      }
+    } catch (e) {
+      err('BAD_ACTION_THREW', `applyAction(${playerCount}P) threw on unknown action: ${String(e)}`);
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}

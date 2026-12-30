@@ -388,6 +388,198 @@ export const UI = {
     ru: 'Войти',
     en: 'Join'
   },
+  profileTransferTitle: {
+    ru: 'Перенос профиля',
+    en: 'Transfer profile'
+  },
+  profileTransferBtn: {
+    ru: 'Перенести профиль (QR / ссылка)',
+    en: 'Transfer profile (QR / link)'
+  },
+  profileTransferDesc: {
+    ru: 'Отсканируй QR-код на другом устройстве или скопируй ссылку — перенесутся ник, аватар, настройки и сохранённые игры. Без аккаунтов и серверов.',
+    en: 'Scan the QR code on another device or copy the link to move your name, avatar, settings, and saved games. No accounts or servers.'
+  },
+  copyLink: {
+    ru: 'Скопировать ссылку',
+    en: 'Copy link'
+  },
+  pasteTransferPlaceholder: {
+    ru: 'Вставь ссылку или код переноса…',
+    en: 'Paste transfer link or code…'
+  },
+  importBtn: {
+    ru: 'Импортировать',
+    en: 'Import'
+  },
+  importProfileTitle: {
+    ru: 'Импорт профиля',
+    en: 'Import profile'
+  },
+  importProfileDesc: {
+    ru: 'Применить эти настройки и сохранённые игры на этом устройстве?',
+    en: 'Apply these settings and saved games on this device?'
+  },
+  sharePackBtn: {
+    ru: 'Поделиться подборкой',
+    en: 'Share pack'
+  },
+  sharePackTitle: {
+    ru: 'Подборка игр',
+    en: 'Game pack'
+  },
+  sharePackDesc: {
+    ru: 'Отправь ссылку или покажи QR-код друзьям, чтобы они сохранили этот набор игр.',
+    en: 'Share this link or QR code so friends can save the same set of games.'
+  },
+  importPackTitle: {
+    ru: 'Подборка игр',
+    en: 'Game pack'
+  },
+  importPackDesc: {
+    ru: 'Добавить эти игры к себе и выбрать их для следующего матча?',
+    en: 'Add these games to your device and select them for your next match?'
+  },
+  apply: {
+    ru: 'Применить',
+    en: 'Apply'
+  },
+  invalidShareCode: {
+    ru: 'Неверная ссылка или код',
+    en: 'Invalid link or code'
+  },
+  catalogBtn: {
+    ru: 'Каталог игр',
+    en: 'Game catalog'
+  },
+  catalogTitle: {
+    ru: 'Каталог игр',
+    en: 'Game catalog'
+  },
+  catalogTabBrowse: {
+    ru: 'Каталог',
+    en: 'Browse'
+  },
+  catalogTabSaved: {
+    ru: 'Сохранённые',
+    en: 'Saved'
+  },
+  catalogTabDev: {
+    ru: 'Разработчикам',
+    en: 'Developers'
+  },
+  catalogSearchPlaceholder: {
+    ru: 'Поиск по названию, автору, тегам…',
+    en: 'Search by name, author, tags…'
+  },
+  catalogSortPopular: {
+    ru: 'Популярные',
+    en: 'Popular'
+  },
+  catalogSortNewest: {
+    ru: 'Новые',
+    en: 'Newest'
+  },
+  catalogSave: {
+    ru: 'Добавить',
+    en: 'Save'
+  },
+  catalogSaved: {
+    ru: 'Добавлено',
+    en: 'Saved'
+  },
+  catalogRemove: {
+    ru: 'Удалить',
+    en: 'Remove'
+  },
+  catalogLoadMore: {
+    ru: 'Показать ещё',
+    en: 'Load more'
+  },
+  catalogEmpty: {
+    ru: 'Ничего не найдено',
+    en: 'Nothing found'
+  },
+  catalogNotConfiguredTitle: {
+    ru: 'Каталог сообщества не подключён',
+    en: 'Community catalog not connected'
+  },
+  catalogNotConfiguredDesc: {
+    ru: 'Официальные игры всегда встроены в MetaBoard. Чтобы листать пользовательский каталог, укажи его ссылку во вкладке «Разработчикам» — там же можно сразу проверить свою игру в песочнице.',
+    en: 'Official games are always built into MetaBoard. To browse a community catalog, enter its URL in the “Developers” tab — where you can also test your own game in Sandbox.'
+  },
+  catalogDevTitle: {
+    ru: 'Подключение каталога и локальный тест',
+    en: 'Catalog URL & local game test'
+  },
+  catalogDevDesc: {
+    ru: 'Все официальные и пользовательские игры используют единый формат модуля. Каталог хранится отдельно, чтобы не захламлять основной репозиторий.',
+    en: 'Official and community games share the exact same module format. The catalog lives separately to keep the main repo clean.'
+  },
+  catalogUrlLabel: {
+    ru: 'Адрес каталога (index.json или API)',
+    en: 'Catalog URL (index.json or API)'
+  },
+  catalogUrlPlaceholder: {
+    ru: 'https://…/index.json',
+    en: 'https://…/index.json'
+  },
+  catalogDevUrlLabel: {
+    ru: 'Проверить игру по ссылке (.mjs)',
+    en: 'Test a game bundle URL (.mjs)'
+  },
+  catalogDevUrlPlaceholder: {
+    ru: 'http://localhost:5174/bundle.mjs',
+    en: 'http://localhost:5174/bundle.mjs'
+  },
+  catalogDevLoadBtn: {
+    ru: 'Загрузить в песочницу',
+    en: 'Load into Sandbox'
+  },
+  catalogDevLoaded: {
+    ru: 'Игра загружена! Она доступна в песочнице.',
+    en: 'Game loaded! It is now available in Sandbox.'
+  },
+  catalogSavedEmpty: {
+    ru: 'Пока нет сохранённых пользовательских игр',
+    en: 'No saved community games yet'
+  },
+  communityGamesSection: {
+    ru: 'Пользовательские',
+    en: 'Community'
+  },
+  sandboxOnlyTag: {
+    ru: 'Только песочница',
+    en: 'Sandbox only'
+  },
+  downloadsShort: {
+    ru: 'скач.',
+    en: 'dl'
+  },
+  officialBadge: {
+    ru: 'Официальная',
+    en: 'Official'
+  },
+  communityBadge: {
+    ru: 'Сообщество',
+    en: 'Community'
+  },
+  surfaceAny: {
+    ru: 'Любое поле',
+    en: 'Any board'
+  },
+  surfaceGrid: {
+    ru: 'Сетка',
+    en: 'Grid'
+  },
+  surfaceIntersections: {
+    ru: 'Перекрестия',
+    en: 'Intersections'
+  },
+  surfaceOverlay: {
+    ru: 'Карты / стол',
+    en: 'Cards / table'
+  },
   revealHand: {
     ru: 'Показать карты',
     en: 'Show cards'

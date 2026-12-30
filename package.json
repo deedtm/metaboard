@@ -17,7 +17,9 @@
     "start": "SERVE_STATIC=true node apps/server/dist/index.js",
     "server": "SERVE_STATIC=false node apps/server/dist/index.js",
     "typecheck": "tsc -b tsconfig.json && npm run typecheck --workspace=@metaboard/web",
-    "test": "vitest run"
+    "test": "vitest run",
+    "create-game": "node scripts/create-game.mjs",
+    "validate-game": "node scripts/validate-game.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

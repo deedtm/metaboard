@@ -43,7 +43,12 @@ export type UiIconName =
   | 'lock'
   | 'globe'
   | 'search'
-  | 'filter';
+  | 'filter'
+  | 'qr'
+  | 'share'
+  | 'store'
+  | 'download'
+  | 'trash';
 
 const ICON_PATHS: Record<UiIconName, string> = {
   play: '<path d="M8 5.5v13l10.5-6.5L8 5.5z" fill="currentColor" stroke="none"/>',
@@ -120,7 +125,17 @@ const ICON_PATHS: Record<UiIconName, string> = {
   search:
     '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
   filter:
-    '<path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/>'
+    '<path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/>',
+  qr:
+    '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM19.5 14v.5M14 19.5h3M19.5 17v3.5"/>',
+  share:
+    '<circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.3 10.7l7.4-4M8.3 13.3l7.4 4"/>',
+  store:
+    '<path d="M4 10l1.5-5h13L20 10"/><path d="M4 10a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0"/><path d="M5.5 12v7.5h13V12"/><path d="M10 19.5v-4.5h4v4.5"/>',
+  download:
+    '<path d="M12 4v11"/><path d="M7.5 11.5L12 16l4.5-4.5"/><path d="M5 19.5h14"/>',
+  trash:
+    '<path d="M4.5 7h15"/><path d="M9.5 4h5v3h-5z"/><path d="M7 7l1 12.5h8L17 7"/>'
 };
 
 export function createIcon(name: UiIconName, size = 20, className = ''): SVGSVGElement {

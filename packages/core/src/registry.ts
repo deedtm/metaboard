@@ -12,6 +12,14 @@ export class GameRegistry {
     return this.modules.get(id);
   }
 
+  has(id: string): boolean {
+    return this.modules.has(id);
+  }
+
+  unregister(id: string): boolean {
+    return this.modules.delete(id);
+  }
+
   require(id: string): GameModule<any, any> {
     const mod = this.modules.get(id);
     if (!mod) {
@@ -63,6 +71,14 @@ export class InteractionRegistry {
 
   get(id: string): InteractionModule | undefined {
     return this.modules.get(id);
+  }
+
+  has(id: string): boolean {
+    return this.modules.has(id);
+  }
+
+  unregister(id: string): boolean {
+    return this.modules.delete(id);
   }
 
   list(): InteractionModule[] {

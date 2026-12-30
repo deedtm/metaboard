@@ -21,6 +21,22 @@ import {
   type LobbyFilterState
 } from './state/lobbyBrowser.js';
 import {
+  loadCommunityGameBundle,
+  loadSavedGames,
+  saveSavedGames,
+  unloadCommunityGame,
+  type SavedCommunityGame
+} from './state/catalog.js';
+import {
+  buildPackShareUrl,
+  buildProfileShareUrl,
+  compactCatalogRefs,
+  parseShareInput,
+  type PackSharePayload,
+  type ProfileSharePayload,
+  type SharePayload
+} from './state/profileShare.js';
+import {
   applyPhantomOpacity,
   applyTheme,
   clampPhantomOpacity,
@@ -41,6 +57,12 @@ import { playUiTap, unlockAudio } from './feedback/sound.js';
 import { getClientGamePlugin, resetAllClientGamePlugins } from './games/index.js';
 import { createConnectHintEl, renderHomeView } from './ui/homeView.js';
 import { renderLobbiesPanel, type LobbiesPanelEl } from './ui/lobbiesPanel.js';
+import { renderCatalogModal, type CatalogTab } from './ui/catalogModal.js';
+import {
+  renderImportConfirmModal,
+  renderPackShareModal,
+  renderProfileTransferModal
+} from './ui/shareModal.js';
 import {
   renderGameSettingsModal,
   renderLobbyView,
@@ -85,6 +107,13 @@ let lobbyFiltersOpen = false;
 let lobbiesPollTimer: ReturnType<typeof setInterval> | null = null;
 let activeLobbiesPanel: LobbiesPanelEl | null = null;
 let lobbiesFetchSeq = 0;
+let savedGames: SavedCommunityGame[] = loadSavedGames();
+let communityLoadErrors: Record<string, string> = {};
+let catalogOpen = false;
+let catalogTab: CatalogTab = 'browse';
+let transferModalOpen = false;
+let packShareIds: string[] | null = null;
+let pendingImport: ProfileSharePayload | PackSharePayload | null = null;
 let errorText: string | null = null;
 let hidePhantoms = false;
 let lastCueEpoch = 0;
@@ -389,6 +418,301 @@ function syncRulesHost(targetRoom: RoomSnapshot): void {
   if (rulesOpen && savedScroll > 0) {
     const nextBody = nextHost.querySelector<HTMLElement>('.mb-rules-body');
     if (nextBody) nextBody.scrollTop = savedScroll;
+  }
+}
+
+function buildCurrentProfileShareUrl(): string {
+  const lastCfg = loadLastMatchConfig();
+  return buildProfileShareUrl(location.href, {
+    v: 1,
+    kind: 'profile',
+    nickname: prefs.nickname,
+    avatarId: prefs.avatarId,
+    theme: prefs.theme,
+    lang: prefs.lang,
+    boardViewMode: prefs.boardViewMode,
+    phantomOpacity: prefs.phantomOpacity,
+    soundEnabled: prefs.soundEnabled,
+    hapticsEnabled: prefs.hapticsEnabled,
+    savedGameIds: savedGames.map((g) => g.id),
+    savedGames: compactCatalogRefs(savedGames),
+    ...(lastCfg?.pool?.length ? { lastPool: lastCfg.pool } : {})
+  });
+}
+
+function buildPackUrlForIds(gameIds: readonly string[]): string {
+  const refs = compactCatalogRefs(savedGames.filter((g) => gameIds.includes(g.id)));
+  return buildPackShareUrl(location.href, {
+    v: 1,
+    kind: 'pack',
+    gameIds: [...gameIds],
+    ...(refs.length > 0 ? { communityEntries: refs } : {})
+  });
+}
+
+async function hydrateSavedCommunityGames(): Promise<void> {
+  if (savedGames.length === 0) return;
+  const nextErrors: Record<string, string> = {};
+  await Promise.all(
+    savedGames.map(async (entry) => {
+      if (registry.has(entry.id)) return;
+      try {
+        await loadCommunityGameBundle(entry, registry, interactionRegistry);
+      } catch (err) {
+        nextErrors[entry.id] = err instanceof Error ? err.message : String(err);
+      }
+    })
+  );
+  communityLoadErrors = nextErrors;
+  render();
+}
+
+async function applyImportedSharePayload(payload: SharePayload): Promise<void> {
+  if (payload.kind === 'profile') {
+    updatePrefs(
+      {
+        nickname: payload.nickname,
+        avatarId: payload.avatarId,
+        theme: payload.theme,
+        lang: payload.lang,
+        boardViewMode: payload.boardViewMode,
+        phantomOpacity: payload.phantomOpacity,
+        soundEnabled: payload.soundEnabled,
+        hapticsEnabled: payload.hapticsEnabled
+      },
+      false
+    );
+    if (payload.savedGames && payload.savedGames.length > 0) {
+      const existing = new Set(savedGames.map((g) => g.id));
+      for (const ref of payload.savedGames) {
+        if (existing.has(ref.id)) continue;
+        const entry: SavedCommunityGame = {
+          id: ref.id,
+          version: ref.version ?? '0.1.0',
+          name: ref.name ?? { ru: ref.id, en: ref.id },
+          description: { ru: '', en: '' },
+          author: { name: ref.authorName ?? 'Community' },
+          tags: [],
+          minPlayers: 2,
+          maxPlayers: 2,
+          surfaceKind: 'grid',
+          accentColor: '#6f52d4',
+          bundleUrl: ref.bundleUrl,
+          ...(ref.sha256 ? { sha256: ref.sha256 } : {}),
+          downloads: 0,
+          tier: 'community',
+          publishedAt: new Date().toISOString(),
+          source: 'catalog',
+          sandboxOnly: true,
+          savedAt: Date.now()
+        };
+        savedGames = [...savedGames, entry];
+        existing.add(entry.id);
+      }
+      saveSavedGames(savedGames);
+      await hydrateSavedCommunityGames();
+    }
+    if (payload.lastPool && payload.lastPool.length > 0) {
+      const prev = loadLastMatchConfig();
+      saveLastMatchConfig({
+        pool: payload.lastPool,
+        gameSettings: prev?.gameSettings ?? {},
+        rouletteMode: prev?.rouletteMode ?? 'bag',
+        paceSync: prev?.paceSync ?? false,
+        earlyMajorityWin: prev?.earlyMajorityWin ?? true,
+        turnTimerSec: prev?.turnTimerSec ?? null,
+        dependentMode: prev?.dependentMode ?? false,
+        interactionIds: prev?.interactionIds ?? []
+      });
+    }
+  } else {
+    if (payload.communityEntries && payload.communityEntries.length > 0) {
+      const existing = new Set(savedGames.map((g) => g.id));
+      for (const ref of payload.communityEntries) {
+        if (existing.has(ref.id)) continue;
+        const entry: SavedCommunityGame = {
+          id: ref.id,
+          version: ref.version ?? '0.1.0',
+          name: ref.name ?? { ru: ref.id, en: ref.id },
+          description: { ru: '', en: '' },
+          author: { name: ref.authorName ?? 'Community' },
+          tags: [],
+          minPlayers: 2,
+          maxPlayers: 2,
+          surfaceKind: 'grid',
+          accentColor: '#6f52d4',
+          bundleUrl: ref.bundleUrl,
+          ...(ref.sha256 ? { sha256: ref.sha256 } : {}),
+          downloads: 0,
+          tier: 'community',
+          publishedAt: new Date().toISOString(),
+          source: 'catalog',
+          sandboxOnly: true,
+          savedAt: Date.now()
+        };
+        savedGames = [...savedGames, entry];
+        existing.add(entry.id);
+      }
+      saveSavedGames(savedGames);
+      await hydrateSavedCommunityGames();
+    }
+    const prev = loadLastMatchConfig();
+    saveLastMatchConfig({
+      pool: payload.gameIds.filter((id) => registry.has(id)),
+      gameSettings: prev?.gameSettings ?? {},
+      rouletteMode: prev?.rouletteMode ?? 'bag',
+      paceSync: prev?.paceSync ?? false,
+      earlyMajorityWin: prev?.earlyMajorityWin ?? true,
+      turnTimerSec: prev?.turnTimerSec ?? null,
+      dependentMode: prev?.dependentMode ?? false,
+      interactionIds: prev?.interactionIds ?? []
+    });
+    if (room && room.phase === 'lobby') {
+      transport?.send({
+        type: 'update_config',
+        config: { pool: payload.gameIds.filter((id) => registry.has(id)) }
+      });
+    }
+  }
+  pendingImport = null;
+  clearShareQueryParams();
+  render();
+}
+
+function clearShareQueryParams(): void {
+  const url = new URL(location.href);
+  let changed = false;
+  if (url.searchParams.has('profile')) {
+    url.searchParams.delete('profile');
+    changed = true;
+  }
+  if (url.searchParams.has('pack')) {
+    url.searchParams.delete('pack');
+    changed = true;
+  }
+  if (changed) history.replaceState(null, '', url.toString());
+}
+
+function appendGlobalModals(): void {
+  if (pendingImport) {
+    appEl.appendChild(
+      renderImportConfirmModal(pendingImport, registry, prefs, {
+        onApply() {
+          if (pendingImport) void applyImportedSharePayload(pendingImport);
+        },
+        onCancel() {
+          pendingImport = null;
+          clearShareQueryParams();
+          render();
+        }
+      })
+    );
+    return;
+  }
+  if (transferModalOpen) {
+    appEl.appendChild(
+      renderProfileTransferModal(buildCurrentProfileShareUrl(), prefs, {
+        onImport(payload) {
+          transferModalOpen = false;
+          pendingImport = payload;
+          render();
+        },
+        onClose() {
+          transferModalOpen = false;
+          render();
+        }
+      })
+    );
+    return;
+  }
+  if (packShareIds && packShareIds.length > 0) {
+    appEl.appendChild(
+      renderPackShareModal(
+        buildPackUrlForIds(packShareIds),
+        packShareIds,
+        registry,
+        prefs,
+        () => {
+          packShareIds = null;
+          render();
+        }
+      )
+    );
+    return;
+  }
+  if (catalogOpen) {
+    appEl.appendChild(
+      renderCatalogModal(
+        savedGames,
+        communityLoadErrors,
+        registry,
+        interactionRegistry,
+        prefs,
+        catalogTab,
+        {
+          async onSaveGame(entry) {
+            const saved: SavedCommunityGame = {
+              ...entry,
+              source: 'catalog',
+              sandboxOnly: true,
+              savedAt: Date.now()
+            };
+            await loadCommunityGameBundle(saved, registry, interactionRegistry);
+            savedGames = [...savedGames.filter((g) => g.id !== saved.id), saved];
+            delete communityLoadErrors[saved.id];
+            saveSavedGames(savedGames);
+          },
+          onRemoveGame(gameId) {
+            unloadCommunityGame(gameId, registry, interactionRegistry);
+            savedGames = savedGames.filter((g) => g.id !== gameId);
+            delete communityLoadErrors[gameId];
+            saveSavedGames(savedGames);
+          },
+          async onLoadDevBundle(bundleUrl) {
+            const mod = await loadCommunityGameBundle(
+              { id: 'dev-bundle', bundleUrl, source: 'dev' },
+              registry,
+              interactionRegistry
+            );
+            const entry: SavedCommunityGame = {
+              id: mod.id,
+              version: 'dev',
+              name: mod.name,
+              description: mod.description,
+              author: { name: 'Local Dev' },
+              tags: ['dev'],
+              minPlayers: mod.minPlayers,
+              maxPlayers: mod.maxPlayers,
+              surfaceKind:
+                mod.surfaceRequirement.kind === 'custom'
+                  ? 'custom'
+                  : mod.surfaceRequirement.kind,
+              accentColor: mod.accentColor || '#6f52d4',
+              bundleUrl,
+              downloads: 0,
+              tier: 'community',
+              publishedAt: new Date().toISOString(),
+              source: 'dev',
+              sandboxOnly: true,
+              savedAt: Date.now()
+            };
+            savedGames = [...savedGames.filter((g) => g.id !== entry.id), entry];
+            delete communityLoadErrors[entry.id];
+            saveSavedGames(savedGames);
+            return mod.id;
+          },
+          onShareSavedPack() {
+            catalogOpen = false;
+            packShareIds = savedGames.map((g) => g.id);
+            render();
+          },
+          onClose() {
+            catalogOpen = false;
+            render();
+          }
+        }
+      )
+    );
   }
 }
 
@@ -754,6 +1078,22 @@ function renderClientSettingsModal(): HTMLElement {
   srvBlock.appendChild(srvLbl);
   body.appendChild(srvBlock);
 
+  // 4. Stateless Profile Transfer (QR / Link)
+  const transferBtn = document.createElement('button');
+  transferBtn.type = 'button';
+  transferBtn.className = 'mb-btn mb-btn-tonal mb-btn-full';
+  transferBtn.appendChild(createIcon('qr', 18));
+  const tLbl = document.createElement('span');
+  tLbl.textContent = t(UI.profileTransferBtn, prefs.lang);
+  transferBtn.appendChild(tLbl);
+  transferBtn.addEventListener('click', () => {
+    playUiTap(prefs.soundEnabled);
+    clientSettingsOpen = false;
+    transferModalOpen = true;
+    render();
+  });
+  body.appendChild(transferBtn);
+
   const actions = document.createElement('div');
   actions.className = 'mb-modal-actions';
 
@@ -864,6 +1204,11 @@ function render(): void {
             tx.send({ type: 'join_room', code, nickname });
           },
           onOpenSandbox: openSandbox,
+          onOpenCatalog() {
+            catalogTab = 'browse';
+            catalogOpen = true;
+            render();
+          },
           onUpdatePrefs: updatePrefs,
           onOpenClientSettings() {
             clientSettingsOpen = true;
@@ -871,7 +1216,8 @@ function render(): void {
           }
         },
         hintCopy,
-        lobbiesPanel
+        lobbiesPanel,
+        savedGames.length
       )
     );
 
@@ -881,6 +1227,7 @@ function render(): void {
     } else if (clientSettingsOpen) {
       appEl.appendChild(renderClientSettingsModal());
     }
+    appendGlobalModals();
     return;
   }
 
@@ -947,6 +1294,17 @@ function render(): void {
         activeGameSettingsId = null;
         activeGameSettingsEl = null;
         render();
+      },
+      onOpenCatalog() {
+        catalogTab = savedGames.length > 0 ? 'saved' : 'browse';
+        catalogOpen = true;
+        render();
+      },
+      onSharePack() {
+        if (room && room.config.pool.length > 0) {
+          packShareIds = [...room.config.pool];
+          render();
+        }
       }
     };
 
@@ -1017,6 +1375,7 @@ function render(): void {
       const sb = nextLobbyEl.querySelector<HTMLElement>('.mb-lobby-pane-settings .mb-settings-body');
       if (sb) sb.scrollTop = savedSettingsScroll;
     }
+    appendGlobalModals();
     return;
   }
 
@@ -1158,7 +1517,20 @@ function bootstrap(): void {
 
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (rulesOpen) {
+    if (pendingImport) {
+      pendingImport = null;
+      clearShareQueryParams();
+      render();
+    } else if (transferModalOpen) {
+      transferModalOpen = false;
+      render();
+    } else if (packShareIds) {
+      packShareIds = null;
+      render();
+    } else if (catalogOpen) {
+      catalogOpen = false;
+      render();
+    } else if (rulesOpen) {
       rulesOpen = false;
       render();
     } else if (clientSettingsOpen) {
@@ -1173,6 +1545,18 @@ function bootstrap(): void {
       render();
     }
   });
+
+  const shareParam = params.get('profile')
+    ? `?profile=${encodeURIComponent(params.get('profile')!)}`
+    : params.get('pack')
+      ? `?pack=${encodeURIComponent(params.get('pack')!)}`
+      : null;
+  if (shareParam) {
+    const parsed = parseShareInput(shareParam);
+    if (parsed) pendingImport = parsed;
+  }
+
+  void hydrateSavedCommunityGames();
 
   try {
     const savedRaw = sessionStorage.getItem(SESSION_KEY);

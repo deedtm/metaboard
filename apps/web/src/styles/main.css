@@ -473,6 +473,12 @@ select:focus-visible {
 
 .mb-status-note { text-align: center; font-size: 0.86rem; font-weight: 700; color: var(--accent-2); }
 
+.mb-error-note[hidden],
+.mb-status-note[hidden],
+.mb-share-preview-line[hidden] {
+  display: none;
+}
+
 .mb-error-note {
   display: flex;
   align-items: center;
@@ -4682,4 +4688,284 @@ select:focus-visible {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Home secondary actions row (Sandbox + Game Catalog) */
+.mb-home-secondary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.mb-pool-mini-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1.5px solid var(--pill-border);
+  background: var(--pill-bg);
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition-property: background-color, color, transform;
+  transition-duration: 120ms;
+}
+.mb-pool-mini-btn:hover { background: var(--pill-hover); color: var(--ink); }
+.mb-pool-mini-btn:active { transform: scale(0.94); }
+
+.mb-pool-subhead {
+  font-size: 0.75rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  margin-top: 6px;
+}
+
+/* Profile Transfer & Pack Share Modals */
+.mb-share-modal {
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mb-share-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.mb-qr-box {
+  align-self: center;
+  width: 210px;
+  height: 210px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  color: #151828;
+  border: 2px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--soft-shadow);
+}
+
+.mb-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mb-share-divider {
+  height: 1.5px;
+  background: var(--line);
+  margin: 2px 0;
+}
+
+.mb-share-paste-row {
+  display: flex;
+  gap: 8px;
+}
+
+.mb-share-paste-row .mb-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mb-share-paste-row .mb-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mb-share-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  border: 1.5px solid var(--line);
+}
+
+.mb-share-preview-line {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.mb-share-preview-line.is-muted {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.mb-share-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* Community Game Catalog Modal */
+.mb-catalog-modal {
+  max-width: 680px;
+  max-height: min(86dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mb-catalog-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1.5px solid var(--line);
+}
+
+.mb-catalog-tab {
+  flex: 1;
+  min-height: 36px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  font-weight: 900;
+  cursor: pointer;
+  padding: 6px 10px;
+  transition-property: background-color, color;
+  transition-duration: 140ms;
+}
+
+.mb-catalog-tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--soft-shadow);
+}
+
+.mb-catalog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 180px;
+  padding-right: 2px;
+}
+
+.mb-catalog-controls {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .mb-catalog-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mb-catalog-search {
+    grid-column: 1 / -1;
+  }
+  .mb-share-paste-row {
+    flex-direction: column;
+  }
+}
+
+.mb-catalog-select {
+  min-width: 120px;
+  min-height: 44px;
+}
+
+.mb-catalog-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mb-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.mb-catalog-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  border: 1.5px solid var(--line);
+}
+
+.mb-catalog-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mb-catalog-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 900;
+  font-size: 0.94rem;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.mb-catalog-card-meta {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.mb-catalog-card-desc {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 0.88;
+  line-height: 1.35;
+  flex: 1;
+}
+
+.mb-catalog-act-btn {
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 0.84rem;
+}
+
+.mb-tier-badge {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mb-tier-badge.is-official {
+  background: var(--accent-2-soft);
+  color: var(--accent-2-ink);
+}
+
+.mb-catalog-cli {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1.5px solid var(--line);
+  color: var(--ink-muted);
+  overflow-x: auto;
+  white-space: nowrap;
 }

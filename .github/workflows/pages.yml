@@ -39,6 +39,7 @@ jobs:
       - name: Build web app
         env:
           VITE_DEFAULT_SERVER_URL: ${{ vars.VITE_DEFAULT_SERVER_URL }}
+          VITE_CATALOG_URL: ${{ vars.VITE_CATALOG_URL }}
         run: |
           npm run build:packages
           npm run build --workspace=@metaboard/web

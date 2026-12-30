@@ -10,7 +10,7 @@ import {
 } from '@metaboard/core';
 import type { RoomSnapshot } from '@metaboard/proto';
 import { getSeatAvatar, type UserPrefs } from '../state/prefs.js';
-import { getClientGamePlugin } from '../games/index.js';
+import { OFFICIAL_GAME_IDS, getClientGamePlugin } from '../games/index.js';
 import { createAvatar, createIcon } from './icons.js';
 import { renderRulesContent } from './rulesPanel.js';
 import { UI, formatPlayerName, t } from '../i18n.js';
@@ -28,6 +28,8 @@ export interface LobbyViewCallbacks {
   onPaneChange(pane: LobbyPaneIndex): void;
   onOpenGameSettings(gameId: string): void;
   onOpenClientSettings(): void;
+  onOpenCatalog?(): void;
+  onSharePack?(): void;
 }
 
 export type SettingsModalEl = HTMLElement & {
@@ -850,8 +852,10 @@ export function renderLobbyView(
     headRight.appendChild(surfacePill);
   }
 
-  // Unlabeled corner select-all checkbox
-  const selectableAll = computeAllSelectablePool(registry, Math.max(2, room.players.length));
+  // Unlabeled corner select-all checkbox (official compatible games)
+  const selectableAll = computeAllSelectablePool(registry, Math.max(2, room.players.length)).filter(
+    (id) => isSandbox || OFFICIAL_GAME_IDS.has(id)
+  );
   const allSelected =
     selectableAll.length > 0 && selectableAll.every((id) => room.config.pool.includes(id));
   const someSelected = room.config.pool.length > 0 && !allSelected;
@@ -876,22 +880,50 @@ export function renderLobbyView(
     }
   });
   chkWrap.appendChild(selectAllChk);
+  if (cb.onSharePack && room.config.pool.length > 0) {
+    const shareBtn = document.createElement('button');
+    shareBtn.type = 'button';
+    shareBtn.className = 'mb-pool-mini-btn';
+    shareBtn.setAttribute('aria-label', t(UI.sharePackBtn, lang));
+    shareBtn.appendChild(createIcon('share', 15));
+    shareBtn.addEventListener('click', () => {
+      playUiTap(prefs.soundEnabled);
+      cb.onSharePack?.();
+    });
+    headRight.appendChild(shareBtn);
+  }
+  if (cb.onOpenCatalog) {
+    const catBtn = document.createElement('button');
+    catBtn.type = 'button';
+    catBtn.className = 'mb-pool-mini-btn';
+    catBtn.setAttribute('aria-label', t(UI.catalogBtn, lang));
+    catBtn.appendChild(createIcon('store', 15));
+    catBtn.addEventListener('click', () => {
+      playUiTap(prefs.soundEnabled);
+      cb.onOpenCatalog?.();
+    });
+    headRight.appendChild(catBtn);
+  }
+
   headRight.appendChild(chkWrap);
 
   poolHead.append(poolLeft, headRight);
   centerPane.appendChild(poolHead);
 
-  // Game Pool tiles
+  // Game Pool tiles (official first, optional community section below)
   const allMods = registry.list();
+  const officialMods = allMods.filter((m) => OFFICIAL_GAME_IDS.has(m.id));
+  const communityMods = allMods.filter((m) => !OFFICIAL_GAME_IDS.has(m.id));
   const poolGrid = document.createElement('div');
-  poolGrid.className = `mb-pool-grid ${allMods.length >= 7 ? 'is-wide' : ''}`;
+  poolGrid.className = `mb-pool-grid ${officialMods.length >= 7 ? 'is-wide' : ''}`;
 
-  for (const mod of allMods) {
+  const appendGameTile = (grid: HTMLElement, mod: (typeof allMods)[number], isCommunity: boolean) => {
     const selected = room.config.pool.includes(mod.id);
+    const sandboxBlocked = isCommunity && !isSandbox;
     const compat = selected
       ? { compatible: true, conflictsWith: [] as string[], reason: undefined }
       : checkGamePoolCompatibility(room.config.pool, mod.id, registry, Math.max(2, room.players.length));
-    const isConflicting = !selected && !compat.compatible;
+    const isConflicting = (!selected && !compat.compatible) || sandboxBlocked;
     const plugin = getClientGamePlugin(mod.id);
 
     const tileWrap = document.createElement('div');
@@ -914,7 +946,12 @@ export function renderLobbyView(
     name.textContent = t(mod.name, lang);
     mainHit.append(iconWrap, name);
 
-    if (isConflicting) {
+    if (sandboxBlocked) {
+      const tag = document.createElement('span');
+      tag.className = 'mb-pool-conflict';
+      tag.textContent = t(UI.sandboxOnlyTag, lang);
+      mainHit.appendChild(tag);
+    } else if (isConflicting) {
       const conflict = document.createElement('span');
       conflict.className = 'mb-pool-conflict';
       if (compat.conflictsWith.length > 0) {
@@ -967,9 +1004,25 @@ export function renderLobbyView(
       }
     }
 
-    poolGrid.appendChild(tileWrap);
+    grid.appendChild(tileWrap);
+  };
+
+  for (const mod of officialMods) {
+    appendGameTile(poolGrid, mod, false);
   }
   centerPane.appendChild(poolGrid);
+
+  if (communityMods.length > 0) {
+    const commHead = document.createElement('div');
+    commHead.className = 'mb-pool-subhead';
+    commHead.textContent = t(UI.communityGamesSection, lang);
+    const commGrid = document.createElement('div');
+    commGrid.className = 'mb-pool-grid';
+    for (const mod of communityMods) {
+      appendGameTile(commGrid, mod, true);
+    }
+    centerPane.append(commHead, commGrid);
+  }
 
   if (room.config.pool.length === 0) {
     const emptyHint = document.createElement('div');

@@ -7,6 +7,7 @@ export interface HomeViewCallbacks {
   onCreateRoom(nickname: string): void;
   onJoinRoom(code: string, nickname: string): void;
   onOpenSandbox(): void;
+  onOpenCatalog(): void;
   onUpdatePrefs(patch: Partial<UserPrefs>, rerender?: boolean): void;
   onOpenClientSettings(): void;
 }
@@ -35,7 +36,8 @@ export function renderHomeView(
   errorText: string | null,
   cb: HomeViewCallbacks,
   connectHint: { title: string; desc: string } | null = null,
-  sidePanel: HTMLElement | null = null
+  sidePanel: HTMLElement | null = null,
+  savedCommunityCount = 0
 ): HTMLElement {
   const root = document.createElement('div');
   root.className = 'mb-screen mb-home';
@@ -225,6 +227,9 @@ export function renderHomeView(
 
   mainCol.appendChild(card);
 
+  const secondaryRow = document.createElement('div');
+  secondaryRow.className = 'mb-home-secondary-row';
+
   const sandboxBtn = document.createElement('button');
   sandboxBtn.type = 'button';
   sandboxBtn.className = 'mb-ghost-pill';
@@ -236,7 +241,27 @@ export function renderHomeView(
     playUiTap(prefs.soundEnabled);
     cb.onOpenSandbox();
   });
-  mainCol.appendChild(sandboxBtn);
+
+  const catalogBtn = document.createElement('button');
+  catalogBtn.type = 'button';
+  catalogBtn.className = 'mb-ghost-pill';
+  catalogBtn.appendChild(createIcon('store', 18));
+  const catLbl = document.createElement('span');
+  catLbl.textContent = t(UI.catalogBtn, prefs.lang);
+  catalogBtn.appendChild(catLbl);
+  if (savedCommunityCount > 0) {
+    const cnt = document.createElement('span');
+    cnt.className = 'mb-lobbies-count';
+    cnt.textContent = String(savedCommunityCount);
+    catalogBtn.appendChild(cnt);
+  }
+  catalogBtn.addEventListener('click', () => {
+    playUiTap(prefs.soundEnabled);
+    cb.onOpenCatalog();
+  });
+
+  secondaryRow.append(sandboxBtn, catalogBtn);
+  mainCol.appendChild(secondaryRow);
 
   layout.appendChild(mainCol);
   if (sidePanel) {
