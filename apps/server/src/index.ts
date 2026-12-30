@@ -20,6 +20,7 @@ import {
 import {
   createDefaultMatchConfig,
   type ClientPacket,
+  type PublicLobbySummary,
   type RoomPlayer,
   type RoomSnapshot,
   type ServerPacket
@@ -37,6 +38,9 @@ interface ClientEntry {
 interface Room {
   code: string;
   phase: 'lobby' | 'playing' | 'finished';
+  isPublic: boolean;
+  maxPlayersLimit: number | null;
+  createdAt: number;
   config: MatchConfig;
   match: MatchState | null;
   clients: ClientEntry[];
@@ -154,6 +158,26 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
     }
   }
 
+  function computePoolMaxPlayers(pool: readonly string[]): number {
+    if (pool.length === 0) return 6;
+    let cap = 6;
+    for (const id of pool) {
+      const mod = gameRegistry.get(id);
+      if (mod && mod.maxPlayers < cap) {
+        cap = mod.maxPlayers;
+      }
+    }
+    return Math.max(2, Math.min(6, cap));
+  }
+
+  function computeEffectiveMaxPlayers(room: Room): number {
+    const seated = room.clients.filter((c) => c.seat !== 'spectator').length;
+    const poolCap = computePoolMaxPlayers(room.config.pool);
+    const raw =
+      room.maxPlayersLimit !== null ? Math.min(poolCap, room.maxPlayersLimit) : poolCap;
+    return Math.max(2, seated, raw);
+  }
+
   function buildSnapshot(room: Room, viewer: ClientEntry): RoomSnapshot {
     const players: RoomPlayer[] = room.clients
       .filter((c) => c.seat !== 'spectator')
@@ -172,6 +196,9 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
       code: room.code,
       mode: 'online',
       phase: room.phase,
+      isPublic: room.isPublic,
+      maxPlayers: computeEffectiveMaxPlayers(room),
+      maxPlayersLimit: room.maxPlayersLimit,
       players,
       spectatorCount,
       config: room.config,
@@ -359,15 +386,19 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
         isHost: true,
         ws
       };
+      const now = Date.now();
       const room: Room = {
         code,
         phase: 'lobby',
+        isPublic: false,
+        maxPlayersLimit: null,
+        createdAt: now,
         config,
         match: null,
         clients: [entry],
         turnDeadlineAt: null,
         turnTimer: null,
-        lastActivityAt: Date.now()
+        lastActivityAt: now
       };
       rooms.set(code, room);
       socketToClient.set(ws, { room, entry });
@@ -387,8 +418,10 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
       const usedSeats = new Set(
         room.clients.filter((c) => c.seat !== 'spectator').map((c) => c.seat)
       );
+      const seatLimit =
+        room.isPublic || room.maxPlayersLimit !== null ? computeEffectiveMaxPlayers(room) : 6;
       let seat: number | 'spectator' = 'spectator';
-      if (room.phase === 'lobby') {
+      if (room.phase === 'lobby' && usedSeats.size < seatLimit) {
         for (let s = 0; s < 6; s += 1) {
           if (!usedSeats.has(s)) {
             seat = s;
@@ -464,6 +497,32 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
           room.clients.filter((c) => c.seat !== 'spectator').length
         );
         room.config = sanitizeConfig(packet.config, room.config, seatedCount);
+        broadcastRoom(room);
+        break;
+      }
+      case 'set_room_access': {
+        if (!entry.isHost) {
+          sendPacket(ws, { type: 'error', code: 'HOST_ONLY', message: 'Только хост меняет доступ к лобби' });
+          return;
+        }
+        if (room.phase !== 'lobby') {
+          sendPacket(ws, { type: 'error', code: 'MATCH_ACTIVE', message: 'Матч уже идёт' });
+          return;
+        }
+        if (packet.isPublic !== undefined) {
+          room.isPublic = Boolean(packet.isPublic);
+        }
+        if (packet.maxPlayersLimit !== undefined) {
+          if (packet.maxPlayersLimit === null || packet.maxPlayersLimit === 0) {
+            room.maxPlayersLimit = null;
+          } else {
+            const seatedCount = room.clients.filter((c) => c.seat !== 'spectator').length;
+            const n = Number(packet.maxPlayersLimit);
+            if (Number.isFinite(n)) {
+              room.maxPlayersLimit = Math.min(6, Math.max(2, seatedCount, Math.round(n)));
+            }
+          }
+        }
         broadcastRoom(room);
         break;
       }
@@ -558,6 +617,40 @@ export async function startMetaBoardServer(options: ServerOptions = {}): Promise
   function handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
     const rawUrl = req.url ?? '/';
     const urlPath = rawUrl.split('?')[0];
+
+    if (urlPath === '/lobbies') {
+      const lobbies: PublicLobbySummary[] = [];
+      for (const room of rooms.values()) {
+        if (!room.isPublic || room.phase !== 'lobby') continue;
+        const seated = room.clients.filter((c) => c.seat !== 'spectator');
+        if (seated.length === 0) continue;
+        const host = room.clients.find((c) => c.isHost) ?? seated[0];
+        lobbies.push({
+          code: room.code,
+          hostNickname: host.nickname,
+          playerCount: seated.length,
+          maxPlayers: computeEffectiveMaxPlayers(room),
+          pool: [...room.config.pool],
+          dependentMode: room.config.dependentMode,
+          interactionIds: room.config.dependentMode ? [...room.config.interactionIds] : [],
+          turnTimerSec: room.config.turnTimerSec,
+          createdAt: room.createdAt
+        });
+      }
+      lobbies.sort((a, b) => {
+        const aOpen = a.playerCount < a.maxPlayers ? 1 : 0;
+        const bOpen = b.playerCount < b.maxPlayers ? 1 : 0;
+        if (aOpen !== bOpen) return bOpen - aOpen;
+        return b.createdAt - a.createdAt;
+      });
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'access-control-allow-origin': '*'
+      });
+      res.end(JSON.stringify({ lobbies }));
+      return;
+    }
 
     if (urlPath === '/health') {
       res.writeHead(200, {

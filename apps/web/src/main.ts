@@ -6,6 +6,7 @@ import {
 import {
   LocalSandboxTransport,
   WebSocketTransport,
+  type PublicLobbySummary,
   type RoomSnapshot,
   type Transport,
   type TransportStatus
@@ -14,6 +15,11 @@ import {
   diagnoseConnectionFailure,
   type ConnectionHint
 } from './state/connectionDiag.js';
+import {
+  createDefaultLobbyFilter,
+  fetchPublicLobbies,
+  type LobbyFilterState
+} from './state/lobbyBrowser.js';
 import {
   applyPhantomOpacity,
   applyTheme,
@@ -34,6 +40,7 @@ import {
 import { playUiTap, unlockAudio } from './feedback/sound.js';
 import { getClientGamePlugin, resetAllClientGamePlugins } from './games/index.js';
 import { createConnectHintEl, renderHomeView } from './ui/homeView.js';
+import { renderLobbiesPanel, type LobbiesPanelEl } from './ui/lobbiesPanel.js';
 import {
   renderGameSettingsModal,
   renderLobbyView,
@@ -70,6 +77,14 @@ let room: RoomSnapshot | null = null;
 let transportStatus: TransportStatus = 'disconnected';
 let connectionHint: ConnectionHint | null = null;
 let connectAttemptSeq = 0;
+let publicLobbies: PublicLobbySummary[] = [];
+let lobbiesLoading = false;
+let lobbiesError = false;
+let lobbyFilter: LobbyFilterState = createDefaultLobbyFilter();
+let lobbyFiltersOpen = false;
+let lobbiesPollTimer: ReturnType<typeof setInterval> | null = null;
+let activeLobbiesPanel: LobbiesPanelEl | null = null;
+let lobbiesFetchSeq = 0;
 let errorText: string | null = null;
 let hidePhantoms = false;
 let lastCueEpoch = 0;
@@ -301,6 +316,11 @@ function updatePrefs(patch: Partial<UserPrefs>, shouldRerender = true): void {
     connectionHint = null;
     connectAttemptSeq += 1;
   }
+  if (patch.serverUrl !== undefined && !room) {
+    publicLobbies = [];
+    lobbiesError = false;
+    refreshPublicLobbies(true);
+  }
   if (nextPatch.theme) {
     applyTheme(nextPatch.theme);
   }
@@ -416,11 +436,54 @@ function getHomeStatusText(): string | null {
   return null;
 }
 
+function stopLobbiesPolling(): void {
+  if (lobbiesPollTimer) {
+    clearInterval(lobbiesPollTimer);
+    lobbiesPollTimer = null;
+  }
+}
+
+function refreshPublicLobbies(showLoading = false): void {
+  if (room) return;
+  lobbiesFetchSeq += 1;
+  const seq = lobbiesFetchSeq;
+  if (showLoading) {
+    lobbiesLoading = true;
+    lobbiesError = false;
+    activeLobbiesPanel?.__updateList?.(publicLobbies, lobbiesLoading, lobbiesError);
+  }
+  const wsUrl = resolveServerWsUrl(prefs.serverUrl);
+  fetchPublicLobbies(wsUrl)
+    .then((list) => {
+      if (seq !== lobbiesFetchSeq || room) return;
+      publicLobbies = list;
+      lobbiesLoading = false;
+      lobbiesError = false;
+      activeLobbiesPanel?.__updateList?.(publicLobbies, lobbiesLoading, lobbiesError);
+    })
+    .catch(() => {
+      if (seq !== lobbiesFetchSeq || room) return;
+      lobbiesLoading = false;
+      lobbiesError = true;
+      activeLobbiesPanel?.__updateList?.(publicLobbies, lobbiesLoading, lobbiesError);
+    });
+}
+
+function startLobbiesPolling(): void {
+  if (lobbiesPollTimer || room) return;
+  refreshPublicLobbies(publicLobbies.length === 0);
+  lobbiesPollTimer = setInterval(() => {
+    if (!room && !document.hidden) {
+      refreshPublicLobbies(false);
+    }
+  }, 5000);
+}
+
 function syncHomeConnectionUi(): void {
   if (room || clientSettingsOpen) return;
   const active = document.activeElement;
   const card = appEl.querySelector<HTMLElement>('.mb-home-card');
-  if (active instanceof HTMLInputElement && card && card.contains(active)) {
+  if (active instanceof HTMLInputElement && appEl.contains(active) && card) {
     const statusText = getHomeStatusText();
     const existingStatus = card.querySelector<HTMLElement>('.mb-status-note');
     const existingHint = card.querySelector<HTMLElement>('.mb-connect-hint');
@@ -735,6 +798,44 @@ function render(): void {
     const statusText = getHomeStatusText();
     const hintCopy = connectionHint ? formatConnectionHint(connectionHint, prefs.lang) : null;
 
+    const lobbiesPanel = renderLobbiesPanel(
+      {
+        lobbies: publicLobbies,
+        loading: lobbiesLoading,
+        error: lobbiesError,
+        filter: lobbyFilter,
+        filtersOpen: lobbyFiltersOpen
+      },
+      registry,
+      interactionRegistry,
+      prefs,
+      {
+        onJoinLobby(code) {
+          unlockAudio();
+          const nickEl = appEl.querySelector<HTMLInputElement>('.mb-nick-input');
+          const nickname =
+            nickEl?.value.trim() ||
+            prefs.nickname.trim() ||
+            (prefs.lang === 'ru' ? 'Игрок' : 'Player');
+          updatePrefs({ nickname }, false);
+          localConfigDirty = false;
+          const tx = connectOnline();
+          tx.send({ type: 'join_room', code, nickname });
+        },
+        onRefresh() {
+          refreshPublicLobbies(true);
+        },
+        onFilterChange(next) {
+          lobbyFilter = next;
+        },
+        onToggleFilters(open) {
+          lobbyFiltersOpen = open;
+        }
+      }
+    );
+    activeLobbiesPanel = lobbiesPanel;
+    startLobbiesPolling();
+
     appEl.appendChild(
       renderHomeView(
         prefs,
@@ -769,7 +870,8 @@ function render(): void {
             render();
           }
         },
-        hintCopy
+        hintCopy,
+        lobbiesPanel
       )
     );
 
@@ -781,6 +883,9 @@ function render(): void {
     }
     return;
   }
+
+  stopLobbiesPolling();
+  activeLobbiesPanel = null;
 
   if (room.phase === 'lobby' || !room.match) {
     wasMatchMenuOpen = false;
@@ -804,6 +909,9 @@ function render(): void {
       onUpdateConfig(patch) {
         localConfigDirty = true;
         transport?.send({ type: 'update_config', config: patch });
+      },
+      onSetRoomAccess(patch) {
+        transport?.send({ type: 'set_room_access', ...patch });
       },
       onSetSandboxPlayers(count) {
         transport?.send({ type: 'set_sandbox_players', count });

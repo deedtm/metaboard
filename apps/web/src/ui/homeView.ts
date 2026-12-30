@@ -34,7 +34,8 @@ export function renderHomeView(
   statusText: string | null,
   errorText: string | null,
   cb: HomeViewCallbacks,
-  connectHint: { title: string; desc: string } | null = null
+  connectHint: { title: string; desc: string } | null = null,
+  sidePanel: HTMLElement | null = null
 ): HTMLElement {
   const root = document.createElement('div');
   root.className = 'mb-screen mb-home';
@@ -87,6 +88,12 @@ export function renderHomeView(
   topRow.append(themeBtn, sfxBtn, langBtn, clientSettingsBtn);
   root.appendChild(topRow);
 
+  const layout = document.createElement('div');
+  layout.className = 'mb-home-layout';
+
+  const mainCol = document.createElement('div');
+  mainCol.className = 'mb-home-main';
+
   // Persistent hero brand mark (never restarted when typing nickname or picking avatar!)
   const hero = document.createElement('div');
   hero.className = 'mb-hero';
@@ -96,7 +103,7 @@ export function renderHomeView(
   logo.className = 'mb-logo';
   logo.innerHTML = 'Meta<span class="mb-logo-accent">Board</span>';
   hero.appendChild(logo);
-  root.appendChild(hero);
+  mainCol.appendChild(hero);
 
   const card = document.createElement('div');
   card.className = 'mb-card mb-home-card';
@@ -216,7 +223,7 @@ export function renderHomeView(
     card.appendChild(err);
   }
 
-  root.appendChild(card);
+  mainCol.appendChild(card);
 
   const sandboxBtn = document.createElement('button');
   sandboxBtn.type = 'button';
@@ -229,7 +236,13 @@ export function renderHomeView(
     playUiTap(prefs.soundEnabled);
     cb.onOpenSandbox();
   });
-  root.appendChild(sandboxBtn);
+  mainCol.appendChild(sandboxBtn);
+
+  layout.appendChild(mainCol);
+  if (sidePanel) {
+    layout.appendChild(sidePanel);
+  }
+  root.appendChild(layout);
 
   return root;
 }

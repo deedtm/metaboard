@@ -264,6 +264,130 @@ export const UI = {
     ru: 'Проверьте сеть и попробуйте снова.',
     en: 'Check your network and try again.'
   },
+  lobbyAccessSection: {
+    ru: 'Доступ',
+    en: 'Lobby access'
+  },
+  publicLobby: {
+    ru: 'Открытое лобби',
+    en: 'Open lobby'
+  },
+  publicLobbyOpenHint: {
+    ru: 'Видно всем в списке в главном меню',
+    en: 'Visible in the main menu lobby list'
+  },
+  publicLobbyClosedHint: {
+    ru: 'Вход только по коду комнаты',
+    en: 'Invite code only'
+  },
+  publicBadge: {
+    ru: 'Открытое',
+    en: 'Open'
+  },
+  privateBadge: {
+    ru: 'Закрытое',
+    en: 'Private'
+  },
+  maxPlayersLabel: {
+    ru: 'Мест',
+    en: 'Max players'
+  },
+  maxPlayersAuto: {
+    ru: 'Авто',
+    en: 'Auto'
+  },
+  openLobbiesTitle: {
+    ru: 'Открытые лобби',
+    en: 'Open lobbies'
+  },
+  lobbiesSearchPlaceholder: {
+    ru: 'Поиск: код, хост, игры, хаос…',
+    en: 'Search code, host, games, chaos…'
+  },
+  lobbiesFiltersAria: {
+    ru: 'Фильтры',
+    en: 'Filters'
+  },
+  lobbiesRefreshAria: {
+    ru: 'Обновить список',
+    en: 'Refresh list'
+  },
+  lobbiesClearFilters: {
+    ru: 'Сбросить',
+    en: 'Reset'
+  },
+  lobbiesFilterSeats: {
+    ru: 'Игроки',
+    en: 'Players'
+  },
+  lobbiesOnlyWithSpace: {
+    ru: 'Есть места',
+    en: 'Has space'
+  },
+  lobbiesCapAny: {
+    ru: 'Любые',
+    en: 'Any'
+  },
+  lobbiesCap2: {
+    ru: '2',
+    en: '2'
+  },
+  lobbiesCapMulti: {
+    ru: '3–6',
+    en: '3–6'
+  },
+  lobbiesFilterGames: {
+    ru: 'Игры',
+    en: 'Games'
+  },
+  lobbiesFilterChaos: {
+    ru: 'Хаос',
+    en: 'Chaos'
+  },
+  lobbiesChaosAny: {
+    ru: 'Любой',
+    en: 'Any'
+  },
+  lobbiesChaosNone: {
+    ru: 'Без хаоса',
+    en: 'No chaos'
+  },
+  lobbiesChaosOn: {
+    ru: 'С хаосом',
+    en: 'With chaos'
+  },
+  lobbiesEmptyTitle: {
+    ru: 'Пока нет открытых лобби',
+    en: 'No open lobbies yet'
+  },
+  lobbiesEmptyDesc: {
+    ru: 'Создайте комнату и включите «Открытое лобби» в настройках',
+    en: 'Create a room and turn on “Open lobby” in settings'
+  },
+  lobbiesNoMatches: {
+    ru: 'Подходящих лобби нет',
+    en: 'No matching lobbies'
+  },
+  lobbiesLoading: {
+    ru: 'Загружаем список…',
+    en: 'Loading lobbies…'
+  },
+  lobbiesLoadError: {
+    ru: 'Не удалось загрузить список — проверьте сеть или отключите адблок',
+    en: 'Couldn’t load lobbies — check network or disable ad blocker'
+  },
+  lobbiesNoGamesYet: {
+    ru: 'Игры ещё выбираются',
+    en: 'Picking games…'
+  },
+  lobbiesFull: {
+    ru: 'Заполнено',
+    en: 'Full'
+  },
+  lobbiesJoin: {
+    ru: 'Войти',
+    en: 'Join'
+  },
   revealHand: {
     ru: 'Показать карты',
     en: 'Show cards'

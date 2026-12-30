@@ -39,7 +39,11 @@ export type UiIconName =
   | 'users'
   | 'target'
   | 'rotate'
-  | 'shield';
+  | 'shield'
+  | 'lock'
+  | 'globe'
+  | 'search'
+  | 'filter';
 
 const ICON_PATHS: Record<UiIconName, string> = {
   play: '<path d="M8 5.5v13l10.5-6.5L8 5.5z" fill="currentColor" stroke="none"/>',
@@ -108,7 +112,15 @@ const ICON_PATHS: Record<UiIconName, string> = {
   rotate:
     '<path d="M20 11a8 8 0 1 1-2.3-5.6L20 7.7"/><path d="M20 3.5v4.2h-4.2"/>',
   shield:
-    '<path d="M12 3l7.5 3.2v5.4c0 4.6-3.2 8.2-7.5 9.6-4.3-1.4-7.5-5-7.5-9.6V6.2L12 3z" fill="currentColor" fill-opacity="0.16"/>'
+    '<path d="M12 3l7.5 3.2v5.4c0 4.6-3.2 8.2-7.5 9.6-4.3-1.4-7.5-5-7.5-9.6V6.2L12 3z" fill="currentColor" fill-opacity="0.16"/>',
+  lock:
+    '<rect x="5" y="11" width="14" height="9" rx="2.5" fill="currentColor" fill-opacity="0.16"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  globe:
+    '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
+  search:
+    '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
+  filter:
+    '<path d="M4 6h16"/><path d="M7 12h10"/><path d="M10 18h4"/>'
 };
 
 export function createIcon(name: UiIconName, size = 20, className = ''): SVGSVGElement {

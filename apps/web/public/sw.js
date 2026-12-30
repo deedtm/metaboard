@@ -1,4 +1,4 @@
-const CACHE_NAME = 'metaboard-shell-v13';
+const CACHE_NAME = 'metaboard-shell-v14';
 const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -20,7 +20,11 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || url.pathname === '/health') return;
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname === '/health' ||
+    url.pathname === '/lobbies'
+  ) return;
 
   const isNavigation = req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/';
   if (isNavigation) {

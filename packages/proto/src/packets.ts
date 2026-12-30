@@ -8,10 +8,25 @@ export interface RoomPlayer {
   isHost: boolean;
 }
 
+export interface PublicLobbySummary {
+  code: string;
+  hostNickname: string;
+  playerCount: number;
+  maxPlayers: number;
+  pool: string[];
+  dependentMode: boolean;
+  interactionIds: string[];
+  turnTimerSec: number | null;
+  createdAt: number;
+}
+
 export interface RoomSnapshot {
   code: string;
   mode: 'online' | 'sandbox';
   phase: 'lobby' | 'playing' | 'finished';
+  isPublic: boolean;
+  maxPlayers: number;
+  maxPlayersLimit: number | null;
   players: RoomPlayer[];
   spectatorCount: number;
   config: MatchConfig;
@@ -26,6 +41,7 @@ export type ClientPacket =
   | { type: 'join_room'; code: string; nickname: string }
   | { type: 'rejoin_room'; code: string; sessionToken: string }
   | { type: 'update_config'; config: Partial<MatchConfig> }
+  | { type: 'set_room_access'; isPublic?: boolean; maxPlayersLimit?: number | null }
   | { type: 'set_sandbox_players'; count: number }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'start_match' }

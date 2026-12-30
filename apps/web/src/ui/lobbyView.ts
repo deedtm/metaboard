@@ -20,6 +20,7 @@ export type LobbyPaneIndex = 0 | 1 | 2;
 
 export interface LobbyViewCallbacks {
   onUpdateConfig(patch: Partial<MatchConfig>): void;
+  onSetRoomAccess(patch: { isPublic?: boolean; maxPlayersLimit?: number | null }): void;
   onSetSandboxPlayers?(count: number): void;
   onToggleReady(ready: boolean): void;
   onStartMatch(): void;
@@ -131,7 +132,7 @@ function buildSwipeHintBtn(
 
 export function renderLobbySettingsBody(
   room: RoomSnapshot,
-  _registry: GameRegistry,
+  registry: GameRegistry,
   interactionRegistry: InteractionRegistry,
   prefs: UserPrefs,
   canEdit: boolean,
@@ -142,6 +143,82 @@ export function renderLobbySettingsBody(
   const isStandalonePool = pool.length === 1;
   const body = document.createElement('div');
   body.className = 'mb-settings-body';
+
+  // Section 0: Lobby access (online only)
+  if (room.mode === 'online') {
+    const accessSec = document.createElement('div');
+    accessSec.className = 'mb-settings-section';
+    const accessTitle = document.createElement('div');
+    accessTitle.className = 'mb-section-label';
+    accessTitle.textContent = t(UI.lobbyAccessSection, lang);
+    accessSec.appendChild(accessTitle);
+
+    const publicBlock = document.createElement('div');
+    publicBlock.className = 'mb-setting-block';
+    const publicHint = document.createElement('div');
+    publicHint.className = 'mb-setting-desc';
+    publicHint.textContent = t(
+      room.isPublic ? UI.publicLobbyOpenHint : UI.publicLobbyClosedHint,
+      lang
+    );
+    publicBlock.appendChild(
+      buildSwitchRow(
+        'lobby:isPublic',
+        t(UI.publicLobby, lang),
+        room.isPublic,
+        !canEdit,
+        (checked) => {
+          playUiToggle(prefs.soundEnabled, checked);
+          publicHint.textContent = t(
+            checked ? UI.publicLobbyOpenHint : UI.publicLobbyClosedHint,
+            lang
+          );
+          cb.onSetRoomAccess({ isPublic: checked });
+        }
+      )
+    );
+    publicBlock.appendChild(publicHint);
+    accessSec.appendChild(publicBlock);
+
+    let poolCap = 6;
+    if (pool.length > 0) {
+      for (const id of pool) {
+        const mod = registry.get(id);
+        if (mod && mod.maxPlayers < poolCap) poolCap = mod.maxPlayers;
+      }
+      poolCap = Math.max(2, Math.min(6, poolCap));
+    }
+    if (poolCap > 2) {
+      const minLimit = Math.max(2, room.players.length);
+      const limitOptions: [string, string][] = [
+        ['0', `${t(UI.maxPlayersAuto, lang)} (${poolCap})`]
+      ];
+      for (let n = minLimit; n <= poolCap; n += 1) {
+        limitOptions.push([String(n), String(n)]);
+      }
+      const selectedLimit =
+        room.maxPlayersLimit !== null &&
+        room.maxPlayersLimit >= minLimit &&
+        room.maxPlayersLimit <= poolCap
+          ? String(room.maxPlayersLimit)
+          : '0';
+      accessSec.appendChild(
+        buildSelectRow(
+          'lobby:maxPlayersLimit',
+          t(UI.maxPlayersLabel, lang),
+          limitOptions,
+          selectedLimit,
+          !canEdit,
+          (val) => {
+            const n = Number(val);
+            cb.onSetRoomAccess({ maxPlayersLimit: n > 0 ? n : null });
+          }
+        )
+      );
+    }
+
+    body.appendChild(accessSec);
+  }
 
   // Section 1: Match rules
   const matchSec = document.createElement('div');
@@ -554,7 +631,33 @@ export function renderLobbyView(
     cb.onOpenClientSettings();
   });
   headerRight.appendChild(clientSettingsBtn);
-  header.append(backBtn, codePill, headerRight);
+  if (isSandbox) {
+    header.append(backBtn, codePill, headerRight);
+  } else {
+    const codeGroup = document.createElement('div');
+    codeGroup.className = 'mb-lobby-code-group';
+    const visBtn = document.createElement('button');
+    visBtn.type = 'button';
+    visBtn.className = `mb-visibility-pill ${room.isPublic ? 'is-public' : ''}`;
+    visBtn.disabled = !canEdit;
+    visBtn.setAttribute(
+      'aria-label',
+      t(room.isPublic ? UI.publicBadge : UI.privateBadge, lang)
+    );
+    visBtn.setAttribute('aria-pressed', String(room.isPublic));
+    visBtn.appendChild(createIcon(room.isPublic ? 'globe' : 'lock', 15));
+    const visLbl = document.createElement('span');
+    visLbl.textContent = t(room.isPublic ? UI.publicBadge : UI.privateBadge, lang);
+    visBtn.appendChild(visLbl);
+    if (canEdit) {
+      visBtn.addEventListener('click', () => {
+        playUiToggle(prefs.soundEnabled, !room.isPublic);
+        cb.onSetRoomAccess({ isPublic: !room.isPublic });
+      });
+    }
+    codeGroup.append(codePill, visBtn);
+    header.append(backBtn, codeGroup, headerRight);
+  }
   root.appendChild(header);
 
   // Horizontal swipe track on mobile / 3-column grid on desktop (>= 1180px)

@@ -315,4 +315,125 @@ describe('MetaBoard unified server', () => {
       ws1.close();
     }
   });
+
+  it('defaults rooms to private, exposes public lobbies on /lobbies, enforces host-only and seat cap', async () => {
+    const httpBase = `http://127.0.0.1:${srv.port}`;
+    const wsUrl = `ws://127.0.0.1:${srv.port}`;
+    const wsHost = new WebSocket(wsUrl);
+    const ws2 = new WebSocket(wsUrl);
+    const ws3 = new WebSocket(wsUrl);
+    const ws4 = new WebSocket(wsUrl);
+    await Promise.all([
+      new Promise<void>((r) => wsHost.once('open', () => r())),
+      new Promise<void>((r) => ws2.once('open', () => r())),
+      new Promise<void>((r) => ws3.once('open', () => r())),
+      new Promise<void>((r) => ws4.once('open', () => r()))
+    ]);
+
+    try {
+      const pCreate = waitForPacket(wsHost, (p) => p.type === 'room_state');
+      wsHost.send(
+        JSON.stringify({
+          type: 'create_room',
+          nickname: 'OpenHost',
+          config: {
+            pool: ['durak', 'minesweeper', 'battleship'],
+            dependentMode: true
+          }
+        })
+      );
+      const created = (await pCreate) as Extract<ServerPacket, { type: 'room_state' }>;
+      const code = created.room.code;
+
+      // Default must be closed (private)
+      expect(created.room.isPublic).toBe(false);
+      expect(created.room.maxPlayers).toBe(6);
+      const privRes = await fetch(`${httpBase}/lobbies`);
+      expect(privRes.status).toBe(200);
+      expect(privRes.headers.get('access-control-allow-origin')).toBe('*');
+      const privBody = (await privRes.json()) as { lobbies: Array<{ code: string }> };
+      expect(privBody.lobbies.some((l) => l.code === code)).toBe(false);
+
+      // Host opens lobby with explicit cap 3
+      const pPublic = waitForPacket(
+        wsHost,
+        (p) => p.type === 'room_state' && p.room.isPublic && p.room.maxPlayers === 3
+      );
+      wsHost.send(JSON.stringify({ type: 'set_room_access', isPublic: true, maxPlayersLimit: 3 }));
+      const pubSnap = (await pPublic) as Extract<ServerPacket, { type: 'room_state' }>;
+      expect(pubSnap.room.maxPlayersLimit).toBe(3);
+
+      const pubRes = await fetch(`${httpBase}/lobbies`);
+      const pubBody = (await pubRes.json()) as {
+        lobbies: Array<{
+          code: string;
+          hostNickname: string;
+          playerCount: number;
+          maxPlayers: number;
+          pool: string[];
+          dependentMode: boolean;
+          interactionIds: string[];
+        }>;
+      };
+      const entry = pubBody.lobbies.find((l) => l.code === code);
+      expect(entry).toBeDefined();
+      expect(entry?.hostNickname).toBe('OpenHost');
+      expect(entry?.playerCount).toBe(1);
+      expect(entry?.maxPlayers).toBe(3);
+      expect(entry?.pool).toEqual(['durak', 'minesweeper', 'battleship']);
+      expect(entry?.dependentMode).toBe(true);
+
+      // Player 2 joins -> non-host cannot change access
+      const p2 = waitForPacket(ws2, (p) => p.type === 'room_state' && p.room.players.length === 2);
+      ws2.send(JSON.stringify({ type: 'join_room', code, nickname: 'Guest2' }));
+      await p2;
+
+      const pHostOnlyErr = waitForPacket(ws2, (p) => p.type === 'error');
+      ws2.send(JSON.stringify({ type: 'set_room_access', isPublic: false }));
+      const hostOnlyErr = (await pHostOnlyErr) as Extract<ServerPacket, { type: 'error' }>;
+      expect(hostOnlyErr.code).toBe('HOST_ONLY');
+
+      // Player 3 fills the 3rd seat; Player 4 becomes spectator
+      const p3 = waitForPacket(ws3, (p) => p.type === 'room_state' && p.room.players.length === 3);
+      ws3.send(JSON.stringify({ type: 'join_room', code, nickname: 'Guest3' }));
+      const snap3 = (await p3) as Extract<ServerPacket, { type: 'room_state' }>;
+      expect(snap3.room.yourSeat).toBe(2);
+
+      const p4 = waitForPacket(ws4, (p) => p.type === 'room_state');
+      ws4.send(JSON.stringify({ type: 'join_room', code, nickname: 'Extra4' }));
+      const snap4 = (await p4) as Extract<ServerPacket, { type: 'room_state' }>;
+      expect(snap4.room.yourSeat).toBe('spectator');
+
+      // Starting match removes room from /lobbies; back_to_lobby restores it
+      const pStart = waitForPacket(wsHost, (p) => p.type === 'room_state' && p.room.phase === 'playing');
+      wsHost.send(JSON.stringify({ type: 'start_match' }));
+      await pStart;
+      const midBody = (await (await fetch(`${httpBase}/lobbies`)).json()) as {
+        lobbies: Array<{ code: string }>;
+      };
+      expect(midBody.lobbies.some((l) => l.code === code)).toBe(false);
+
+      const pBack = waitForPacket(wsHost, (p) => p.type === 'room_state' && p.room.phase === 'lobby');
+      wsHost.send(JSON.stringify({ type: 'back_to_lobby' }));
+      await pBack;
+      const backBody = (await (await fetch(`${httpBase}/lobbies`)).json()) as {
+        lobbies: Array<{ code: string }>;
+      };
+      expect(backBody.lobbies.some((l) => l.code === code)).toBe(true);
+
+      // Closing lobby removes it from /lobbies
+      const pClose = waitForPacket(wsHost, (p) => p.type === 'room_state' && !p.room.isPublic);
+      wsHost.send(JSON.stringify({ type: 'set_room_access', isPublic: false }));
+      await pClose;
+      const endBody = (await (await fetch(`${httpBase}/lobbies`)).json()) as {
+        lobbies: Array<{ code: string }>;
+      };
+      expect(endBody.lobbies.some((l) => l.code === code)).toBe(false);
+    } finally {
+      wsHost.close();
+      ws2.close();
+      ws3.close();
+      ws4.close();
+    }
+  });
 });
