@@ -1,0 +1,1007 @@
+import {
+  createDefaultGameRegistry,
+  createDefaultInteractionRegistry,
+  type ModuleEffectCue
+} from '@metaboard/core';
+import {
+  LocalSandboxTransport,
+  WebSocketTransport,
+  type RoomSnapshot,
+  type Transport,
+  type TransportStatus
+} from '@metaboard/proto';
+import {
+  applyPhantomOpacity,
+  applyTheme,
+  clampPhantomOpacity,
+  loadLastMatchConfig,
+  loadPrefs,
+  pickRandomNickname,
+  resolveServerWsUrl,
+  saveLastMatchConfig,
+  savePrefs,
+  type UserPrefs
+} from './state/prefs.js';
+import {
+  clearActiveBanners,
+  dispatchModuleCues,
+  hydrateActiveBanners
+} from './feedback/banners.js';
+import { playUiTap, unlockAudio } from './feedback/sound.js';
+import { getClientGamePlugin, resetAllClientGamePlugins } from './games/index.js';
+import { renderHomeView } from './ui/homeView.js';
+import {
+  renderGameSettingsModal,
+  renderLobbyView,
+  type LobbyPaneIndex,
+  type LobbyViewCallbacks,
+  type SettingsModalEl
+} from './ui/lobbyView.js';
+import { renderMatchView } from './ui/matchView.js';
+import { renderResultModal } from './ui/resultModal.js';
+import { renderRulesHost, type RulesTab } from './ui/rulesPanel.js';
+import { updateArcadeBackdrop } from './ui/backdrop.js';
+import { createIcon } from './ui/icons.js';
+import { UI, localizeError, t } from './i18n.js';
+import './styles/main.css';
+
+const SESSION_KEY = 'metaboard_session_v1';
+const FINAL_MOVE_PAUSE_MS = 1500;
+const GAME_SWITCH_PAUSE_MS = 1000;
+
+const appEl = document.getElementById('app')!;
+const registry = createDefaultGameRegistry();
+const interactionRegistry = createDefaultInteractionRegistry();
+
+function ensureAmbientBackdrop(): void {
+  document.querySelector('.mb-ambient-bg')?.remove();
+}
+
+let prefs: UserPrefs = loadPrefs();
+applyTheme(prefs.theme);
+applyPhantomOpacity(prefs.phantomOpacity);
+
+let transport: Transport | null = null;
+let room: RoomSnapshot | null = null;
+let transportStatus: TransportStatus = 'disconnected';
+let errorText: string | null = null;
+let hidePhantoms = false;
+let lastCueEpoch = 0;
+let clientSettingsOpen = false;
+let localConfigDirty = false;
+let lobbyActivePane: LobbyPaneIndex = 1;
+let activeGameSettingsId: string | null = null;
+let activeGameSettingsEl: SettingsModalEl | null = null;
+let matchMenuOpen = false;
+let wasMatchMenuOpen = false;
+let rulesOpen = false;
+let wasRulesOpen = false;
+let rulesTab: RulesTab = 'games';
+let activeRulesHost: HTMLElement | null = null;
+let lastRulesActiveGameId: string | null = null;
+let resultModalReady = false;
+let resultRevealTimer: ReturnType<typeof setTimeout> | null = null;
+let switchPreviewRoom: RoomSnapshot | null = null;
+let switchPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSwitchCues: ModuleEffectCue[] = [];
+let switchInAnimPending = false;
+let errorToastTimer: ReturnType<typeof setTimeout> | null = null;
+let prevSubMatches: Record<string, number> = {};
+
+function scheduleErrorDismiss(): void {
+  if (errorToastTimer) clearTimeout(errorToastTimer);
+  errorToastTimer = setTimeout(() => {
+    errorToastTimer = null;
+    if (errorText && room?.phase === 'playing') {
+      errorText = null;
+      render();
+    }
+  }, 3200);
+}
+
+function clearSwitchPreview(): void {
+  if (switchPreviewTimer) {
+    clearTimeout(switchPreviewTimer);
+    switchPreviewTimer = null;
+  }
+  switchPreviewRoom = null;
+  pendingSwitchCues = [];
+  switchInAnimPending = false;
+}
+
+function handleIncomingRoomState(prevRoom: RoomSnapshot | null, nextRoom: RoomSnapshot): void {
+  const prevPhase = prevRoom?.phase;
+  const prevGameId = prevRoom?.match?.activeGameId;
+  const nextGameId = nextRoom.match?.activeGameId;
+
+  if (nextRoom.phase === 'finished') {
+    clearSwitchPreview();
+    if (prevPhase !== 'finished') {
+      matchMenuOpen = false;
+      rulesOpen = false;
+      clearResultTimer();
+      scheduleResultReveal();
+    }
+    return;
+  }
+
+  if (nextRoom.phase !== 'playing') {
+    clearSwitchPreview();
+    return;
+  }
+
+  if (prevPhase !== 'playing') {
+    clearSwitchPreview();
+    activeGameSettingsId = null;
+    activeGameSettingsEl = null;
+    clientSettingsOpen = false;
+    matchMenuOpen = false;
+    rulesOpen = false;
+    clearResultTimer();
+    clearActiveBanners();
+    resetAllClientGamePlugins();
+    prevSubMatches = {};
+    lastCueEpoch = 0;
+    return;
+  }
+
+  // Pre-switch viewing pause: show the previous game's final move for 1s before switching!
+  if (prevGameId && nextGameId && prevGameId !== nextGameId && prevRoom?.match && nextRoom.match) {
+    const isOnSwitchCue = (c: ModuleEffectCue) =>
+      c.timing === 'onSwitch' || c.type === 'gameSwitch' || c.type === 'roundNext';
+    if (switchPreviewRoom?.match) {
+      // A second switch arrived mid-pause: keep preview metadata fresh and swap pending switch cues to the latest game!
+      const previewGameId = switchPreviewRoom.match.activeGameId!;
+      const prevPreviewSlot = switchPreviewRoom.match.slots[previewGameId];
+      const incomingSlot = nextRoom.match.slots[previewGameId];
+      const keepSlot =
+        Boolean(prevPreviewSlot && incomingSlot && incomingSlot.subMatchesPlayed > prevPreviewSlot.subMatchesPlayed);
+      pendingSwitchCues = nextRoom.match.lastCues.filter(isOnSwitchCue);
+      switchPreviewRoom = {
+        ...nextRoom,
+        match: {
+          ...nextRoom.match,
+          activeGameId: previewGameId,
+          roundNumber: switchPreviewRoom.match.roundNumber,
+          slots: keepSlot ? { ...nextRoom.match.slots, [previewGameId]: prevPreviewSlot } : nextRoom.match.slots,
+          lastCues: switchPreviewRoom.match.lastCues
+        }
+      };
+      return;
+    }
+    clearSwitchPreview();
+    const actionCues = nextRoom.match.lastCues.filter((c) => !isOnSwitchCue(c));
+    pendingSwitchCues = nextRoom.match.lastCues.filter(isOnSwitchCue);
+
+    const prevSlot = prevRoom.match.slots[prevGameId];
+    const nextSlot = nextRoom.match.slots[prevGameId];
+    const preservePrevSlot =
+      Boolean(prevSlot && nextSlot && nextSlot.subMatchesPlayed > prevSlot.subMatchesPlayed);
+    const previewSlots = preservePrevSlot
+      ? { ...nextRoom.match.slots, [prevGameId]: prevSlot }
+      : nextRoom.match.slots;
+
+    switchPreviewRoom = {
+      ...nextRoom,
+      match: {
+        ...nextRoom.match,
+        activeGameId: prevGameId,
+        roundNumber: prevRoom.match.roundNumber,
+        slots: previewSlots,
+        lastCues: actionCues
+      }
+    };
+    switchPreviewTimer = setTimeout(() => {
+      switchPreviewTimer = null;
+      switchPreviewRoom = null;
+      const toDispatch = pendingSwitchCues;
+      pendingSwitchCues = [];
+      switchInAnimPending = true;
+      if (room?.match && toDispatch.length > 0) {
+        lastCueEpoch = room.match.cueEpoch;
+        render();
+        const bannerLayer = document.querySelector<HTMLElement>('.mb-banner-layer');
+        const splashLayer = document.querySelector<HTMLElement>('.mb-splash-layer');
+        const boardStage = document.querySelector<HTMLElement>('.mb-board-stage');
+        dispatchModuleCues(toDispatch, {
+          viewerSeat: room.yourSeat,
+          lang: prefs.lang,
+          soundEnabled: prefs.soundEnabled,
+          hapticsEnabled: prefs.hapticsEnabled,
+          bannerContainer: bannerLayer,
+          splashContainer: splashLayer,
+          shakeTarget: boardStage,
+          players: room.players,
+          isSandbox: room.mode === 'sandbox'
+        });
+      } else {
+        render();
+      }
+    }, GAME_SWITCH_PAUSE_MS);
+  } else if (switchPreviewRoom?.match && nextRoom.match) {
+    // Non-switch broadcast during pause (spectator join, disconnect, timer update): refresh metadata!
+    const previewId = switchPreviewRoom.match.activeGameId!;
+    const prevPreviewSlot = switchPreviewRoom.match.slots[previewId];
+    const incomingSlot = nextRoom.match.slots[previewId];
+    const keepSlot =
+      Boolean(prevPreviewSlot && incomingSlot && incomingSlot.subMatchesPlayed > prevPreviewSlot.subMatchesPlayed);
+    switchPreviewRoom = {
+      ...nextRoom,
+      match: {
+        ...nextRoom.match,
+        activeGameId: previewId,
+        roundNumber: switchPreviewRoom.match.roundNumber,
+        slots: keepSlot ? { ...nextRoom.match.slots, [previewId]: prevPreviewSlot } : nextRoom.match.slots,
+        lastCues: switchPreviewRoom.match.lastCues
+      }
+    };
+  }
+}
+
+function syncPluginSubMatchResets(nextRoom: RoomSnapshot | null): void {
+  if (!nextRoom?.match || nextRoom.phase !== 'playing') {
+    prevSubMatches = {};
+    return;
+  }
+  const nextCounts: Record<string, number> = {};
+  for (const [gameId, slot] of Object.entries(nextRoom.match.slots)) {
+    const prev = prevSubMatches[gameId];
+    if (prev !== undefined && slot.subMatchesPlayed > prev) {
+      getClientGamePlugin(gameId)?.resetUiState?.();
+    }
+    nextCounts[gameId] = slot.subMatchesPlayed;
+  }
+  prevSubMatches = nextCounts;
+}
+
+function clearResultTimer(): void {
+  if (resultRevealTimer) {
+    clearTimeout(resultRevealTimer);
+    resultRevealTimer = null;
+  }
+  resultModalReady = false;
+}
+
+function scheduleResultReveal(): void {
+  if (resultModalReady || resultRevealTimer) return;
+  resultRevealTimer = setTimeout(() => {
+    resultRevealTimer = null;
+    resultModalReady = true;
+    render();
+  }, FINAL_MOVE_PAUSE_MS);
+}
+
+function persistSession(r: RoomSnapshot | null): void {
+  if (!r || r.mode !== 'online' || !r.sessionToken) {
+    sessionStorage.removeItem(SESSION_KEY);
+    return;
+  }
+  sessionStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({ code: r.code, sessionToken: r.sessionToken })
+  );
+}
+
+function updatePrefs(patch: Partial<UserPrefs>, shouldRerender = true): void {
+  const nextPatch =
+    patch.phantomOpacity !== undefined
+      ? { ...patch, phantomOpacity: clampPhantomOpacity(patch.phantomOpacity) }
+      : patch;
+  prefs = { ...prefs, ...nextPatch };
+  if (nextPatch.theme) {
+    applyTheme(nextPatch.theme);
+  }
+  if (nextPatch.phantomOpacity !== undefined) {
+    applyPhantomOpacity(nextPatch.phantomOpacity);
+  }
+  savePrefs(prefs);
+  if (shouldRerender) render();
+}
+
+function syncRulesHost(targetRoom: RoomSnapshot): void {
+  const prevBody = activeRulesHost?.querySelector<HTMLElement>('.mb-rules-body');
+  const prevTab = prevBody?.dataset.rulesTabBody ?? null;
+  const savedScroll = prevBody && prevTab === rulesTab ? prevBody.scrollTop : 0;
+  const nextActiveGameId =
+    targetRoom.phase === 'playing' || targetRoom.phase === 'finished'
+      ? (targetRoom.match?.activeGameId ?? null)
+      : null;
+  const activeGameSwitched = nextActiveGameId !== lastRulesActiveGameId;
+  lastRulesActiveGameId = nextActiveGameId;
+
+  let openGameIds: Set<string> | null = null;
+  if (rulesOpen && prevBody && prevTab === 'games' && rulesTab === 'games' && !activeGameSwitched) {
+    openGameIds = new Set<string>();
+    for (const el of prevBody.querySelectorAll<HTMLDetailsElement>('details[data-rules-game-id][open]')) {
+      const id = el.dataset.rulesGameId;
+      if (id) openGameIds.add(id);
+    }
+  }
+
+  const animateOpen = rulesOpen && !wasRulesOpen;
+  wasRulesOpen = rulesOpen;
+
+  const nextHost = renderRulesHost({
+    room: targetRoom,
+    registry,
+    interactionRegistry,
+    prefs,
+    open: rulesOpen,
+    tab: rulesTab,
+    animateOpen,
+    focusGameId: activeGameSettingsId,
+    openGameIds,
+    onOpen(tab) {
+      rulesOpen = true;
+      if (tab) rulesTab = tab;
+      render();
+    },
+    onClose() {
+      rulesOpen = false;
+      render();
+    },
+    onSelectTab(tab) {
+      rulesTab = tab;
+      render();
+    }
+  });
+
+  if (activeRulesHost && activeRulesHost.parentNode === appEl) {
+    appEl.replaceChild(nextHost, activeRulesHost);
+  } else {
+    appEl.appendChild(nextHost);
+  }
+  activeRulesHost = nextHost;
+
+  if (rulesOpen && savedScroll > 0) {
+    const nextBody = nextHost.querySelector<HTMLElement>('.mb-rules-body');
+    if (nextBody) nextBody.scrollTop = savedScroll;
+  }
+}
+
+function disconnect(): void {
+  transport?.close();
+  transport = null;
+  room = null;
+  errorText = null;
+  lastCueEpoch = 0;
+  lobbyActivePane = 1;
+  activeGameSettingsId = null;
+  activeGameSettingsEl = null;
+  clientSettingsOpen = false;
+  localConfigDirty = false;
+  matchMenuOpen = false;
+  wasMatchMenuOpen = false;
+  rulesOpen = false;
+  wasRulesOpen = false;
+  rulesTab = 'games';
+  activeRulesHost = null;
+  clearSwitchPreview();
+  clearResultTimer();
+  clearActiveBanners();
+  resetAllClientGamePlugins();
+  prevSubMatches = {};
+  persistSession(null);
+  const url = new URL(location.href);
+  if (url.searchParams.has('room')) {
+    url.searchParams.delete('room');
+    history.replaceState(null, '', url.toString());
+  }
+  render();
+}
+
+function connectOnline(): Transport {
+  transport?.close();
+  const wsUrl = resolveServerWsUrl(prefs.serverUrl);
+  transport = new WebSocketTransport(wsUrl, {
+    onStatus(status) {
+      transportStatus = status;
+      if (!room) render();
+    },
+    onPacket(packet) {
+      if (packet.type === 'room_state') {
+        errorText = null;
+        const prevRoom = room;
+        room = packet.room;
+        persistSession(room);
+        if (localConfigDirty && room.phase === 'lobby') {
+          const me = room.players.find((p) => p.seat === room!.yourSeat);
+          if (me?.isHost) {
+            saveLastMatchConfig(room.config);
+            localConfigDirty = false;
+          }
+        }
+        handleIncomingRoomState(prevRoom, room);
+        syncPluginSubMatchResets(room);
+        render();
+      } else if (packet.type === 'error') {
+        errorText = localizeError(packet.code, packet.message, prefs.lang);
+        if (room?.phase === 'playing') scheduleErrorDismiss();
+        if (packet.code === 'SESSION_EXPIRED' || packet.code === 'ROOM_NOT_FOUND') {
+          persistSession(null);
+        }
+        render();
+      }
+    }
+  });
+  return transport;
+}
+
+function openSandbox(): void {
+  unlockAudio();
+  transport?.close();
+  errorText = null;
+  lobbyActivePane = 1;
+  activeGameSettingsId = null;
+  activeGameSettingsEl = null;
+  clientSettingsOpen = false;
+  localConfigDirty = false;
+  matchMenuOpen = false;
+  wasMatchMenuOpen = false;
+  rulesOpen = false;
+  wasRulesOpen = false;
+  rulesTab = 'games';
+  activeRulesHost = null;
+  clearSwitchPreview();
+  clearResultTimer();
+  clearActiveBanners();
+  resetAllClientGamePlugins();
+  lastCueEpoch = 0;
+  const nicknames: string[] = [];
+  const first = prefs.nickname.trim() || pickRandomNickname(prefs.lang);
+  nicknames.push(first);
+  const used = new Set<string>([first]);
+  while (nicknames.length < 6) {
+    let candidate = pickRandomNickname(prefs.lang);
+    for (let i = 0; i < 12 && used.has(candidate); i += 1) {
+      candidate = pickRandomNickname(prefs.lang);
+    }
+    if (used.has(candidate)) {
+      candidate = `${first} ${nicknames.length + 1}`;
+    }
+    used.add(candidate);
+    nicknames.push(candidate);
+  }
+  transport = new LocalSandboxTransport(
+    {
+      onStatus(status) {
+        transportStatus = status;
+      },
+      onPacket(packet) {
+        if (packet.type === 'room_state') {
+          errorText = null;
+          const prevRoom = room;
+          room = packet.room;
+          if (localConfigDirty && room.phase === 'lobby') {
+            saveLastMatchConfig(room.config);
+            localConfigDirty = false;
+          }
+          handleIncomingRoomState(prevRoom, room);
+          syncPluginSubMatchResets(room);
+          render();
+        } else if (packet.type === 'error') {
+          errorText = localizeError(packet.code, packet.message, prefs.lang);
+          if (room?.phase === 'playing') scheduleErrorDismiss();
+          render();
+        }
+      }
+    },
+    registry,
+    interactionRegistry,
+    nicknames,
+    loadLastMatchConfig()
+  );
+}
+
+function renderClientSettingsModal(): HTMLElement {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'mb-modal-backdrop';
+  const close = () => {
+    clientSettingsOpen = false;
+    render();
+  };
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  const modal = document.createElement('div');
+  modal.className = 'mb-modal mb-client-settings-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', t(UI.clientSettingsTitle, prefs.lang));
+
+  const head = document.createElement('div');
+  head.className = 'mb-modal-head';
+  const title = document.createElement('h2');
+  title.className = 'mb-modal-title';
+  title.textContent = t(UI.clientSettingsTitle, prefs.lang);
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'mb-circle-icon-btn';
+  closeBtn.setAttribute('aria-label', t(UI.cancel, prefs.lang));
+  closeBtn.appendChild(createIcon('close', 18));
+  closeBtn.addEventListener('click', close);
+  head.append(title, closeBtn);
+
+  const body = document.createElement('div');
+  body.className = 'mb-client-settings-body';
+
+  // 1. Client-side Phantom opacity slider + live visual preview
+  const opacityBlock = document.createElement('div');
+  opacityBlock.className = 'mb-setting-block mb-range-block';
+  const opacityTop = document.createElement('div');
+  opacityTop.className = 'mb-setting-row';
+  const opacityLbl = document.createElement('span');
+  opacityLbl.className = 'mb-setting-label';
+  opacityLbl.textContent = t(UI.phantomOpacityLabel, prefs.lang);
+  const opacityVal = document.createElement('span');
+  opacityVal.className = 'mb-range-val';
+  const startPct = Math.round(clampPhantomOpacity(prefs.phantomOpacity) * 100);
+  opacityVal.textContent = `${startPct}%`;
+  opacityTop.append(opacityLbl, opacityVal);
+
+  const opacityInput = document.createElement('input');
+  opacityInput.type = 'range';
+  opacityInput.className = 'mb-range';
+  opacityInput.dataset.settingId = 'client:phantomOpacity';
+  opacityInput.min = '10';
+  opacityInput.max = '75';
+  opacityInput.step = '1';
+  opacityInput.value = String(startPct);
+  opacityInput.setAttribute('aria-label', t(UI.phantomOpacityLabel, prefs.lang));
+
+  const preview = document.createElement('div');
+  preview.className = 'mb-phantom-preview';
+  preview.setAttribute('aria-hidden', 'true');
+  const ghostPiece = document.createElement('span');
+  ghostPiece.className = 'mb-phantom-preview-ghost mb-ghost-el';
+  const solidPiece = document.createElement('span');
+  solidPiece.className = 'mb-phantom-preview-solid';
+  preview.append(ghostPiece, solidPiece);
+
+  opacityInput.addEventListener('input', () => {
+    const pct = Number(opacityInput.value);
+    opacityVal.textContent = `${pct}%`;
+    updatePrefs({ phantomOpacity: pct / 100 }, false);
+  });
+  opacityBlock.append(opacityTop, opacityInput, preview);
+  body.appendChild(opacityBlock);
+
+  // 2. Client-side Haptics toggle
+  const hapticsRow = document.createElement('label');
+  hapticsRow.className = 'mb-setting-row mb-switch-row';
+  const hLbl = document.createElement('span');
+  hLbl.className = 'mb-setting-label';
+  hLbl.textContent = t(UI.haptics, prefs.lang);
+  const hInput = document.createElement('input');
+  hInput.type = 'checkbox';
+  hInput.className = 'mb-switch';
+  hInput.dataset.settingId = 'client:hapticsEnabled';
+  hInput.checked = prefs.hapticsEnabled;
+  hInput.addEventListener('change', () => {
+    updatePrefs({ hapticsEnabled: hInput.checked }, false);
+  });
+  hapticsRow.append(hLbl, hInput);
+  body.appendChild(hapticsRow);
+
+  // 3. Server address input (client-local)
+  const srvBlock = document.createElement('div');
+  srvBlock.className = 'mb-setting-block';
+  const srvLbl = document.createElement('label');
+  srvLbl.className = 'mb-setting-label';
+  srvLbl.textContent = t(UI.serverModalTitle, prefs.lang);
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'mb-input';
+  input.dataset.settingId = 'client:serverUrl';
+  input.placeholder = t(UI.serverPlaceholder, prefs.lang);
+  input.setAttribute('aria-label', t(UI.serverAria, prefs.lang));
+  input.value = prefs.serverUrl;
+  srvLbl.appendChild(input);
+  srvBlock.appendChild(srvLbl);
+  body.appendChild(srvBlock);
+
+  const actions = document.createElement('div');
+  actions.className = 'mb-modal-actions';
+
+  const commitSave = () => {
+    playUiTap(prefs.soundEnabled);
+    clientSettingsOpen = false;
+    updatePrefs({ serverUrl: input.value.trim() }, true);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commitSave();
+  });
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'mb-btn mb-btn-primary mb-btn-full';
+  saveBtn.textContent = t(UI.save, prefs.lang);
+  saveBtn.addEventListener('click', commitSave);
+
+  actions.appendChild(saveBtn);
+  modal.append(head, body, actions);
+  backdrop.appendChild(modal);
+  return backdrop;
+}
+
+function render(): void {
+  ensureAmbientBackdrop();
+  const activeBgGameId =
+    room?.phase === 'playing' || (room?.phase === 'finished' && !resultModalReady)
+      ? (switchPreviewRoom?.match?.activeGameId ?? room.match?.activeGameId ?? null)
+      : null;
+  updateArcadeBackdrop({ activeGameId: activeBgGameId, theme: prefs.theme });
+
+  if (!room) {
+    activeRulesHost = null;
+    lastRulesActiveGameId = null;
+    rulesOpen = false;
+    wasMatchMenuOpen = false;
+    wasRulesOpen = false;
+    appEl.innerHTML = '';
+    clearResultTimer();
+    clearActiveBanners();
+    const statusText =
+      transport && transportStatus === 'connecting'
+        ? t(UI.connecting, prefs.lang)
+        : transport && transportStatus === 'disconnected'
+          ? t(UI.disconnected, prefs.lang)
+          : null;
+
+    appEl.appendChild(
+      renderHomeView(prefs, statusText, errorText, {
+        onCreateRoom(nickname) {
+          unlockAudio();
+          playUiTap(prefs.soundEnabled);
+          updatePrefs({ nickname }, false);
+          localConfigDirty = false;
+          const savedCfg = loadLastMatchConfig();
+          const tx = connectOnline();
+          tx.send({
+            type: 'create_room',
+            nickname,
+            ...(savedCfg ? { config: savedCfg } : {})
+          });
+        },
+        onJoinRoom(code, nickname) {
+          unlockAudio();
+          playUiTap(prefs.soundEnabled);
+          updatePrefs({ nickname }, false);
+          localConfigDirty = false;
+          const tx = connectOnline();
+          tx.send({ type: 'join_room', code, nickname });
+        },
+        onOpenSandbox: openSandbox,
+        onUpdatePrefs: updatePrefs,
+        onOpenClientSettings() {
+          clientSettingsOpen = true;
+          render();
+        }
+      })
+    );
+
+    if (rulesOpen) {
+      rulesOpen = false;
+      render();
+    } else if (clientSettingsOpen) {
+      appEl.appendChild(renderClientSettingsModal());
+    }
+    return;
+  }
+
+  if (room.phase === 'lobby' || !room.match) {
+    wasMatchMenuOpen = false;
+    rulesOpen = false;
+    wasRulesOpen = false;
+    clearResultTimer();
+    clearActiveBanners();
+
+    const prevLobby = appEl.querySelector('.mb-lobby-3col');
+    const savedRulesScroll =
+      prevLobby?.querySelector<HTMLElement>('.mb-lobby-pane-rules .mb-rules-body')?.scrollTop ?? 0;
+    const savedSettingsScroll =
+      prevLobby?.querySelector<HTMLElement>('.mb-lobby-pane-settings .mb-settings-body')?.scrollTop ?? 0;
+
+    if (activeGameSettingsId && !room.config.pool.includes(activeGameSettingsId)) {
+      activeGameSettingsId = null;
+      activeGameSettingsEl = null;
+    }
+
+    const lobbyCallbacks: LobbyViewCallbacks = {
+      onUpdateConfig(patch) {
+        localConfigDirty = true;
+        transport?.send({ type: 'update_config', config: patch });
+      },
+      onSetSandboxPlayers(count) {
+        transport?.send({ type: 'set_sandbox_players', count });
+      },
+      onToggleReady(ready) {
+        transport?.send({ type: 'set_ready', ready });
+      },
+      onStartMatch() {
+        unlockAudio();
+        activeGameSettingsId = null;
+        activeGameSettingsEl = null;
+        clientSettingsOpen = false;
+        matchMenuOpen = false;
+        rulesOpen = false;
+        clearSwitchPreview();
+        clearResultTimer();
+        clearActiveBanners();
+        resetAllClientGamePlugins();
+        lastCueEpoch = 0;
+        transport?.send({ type: 'start_match' });
+      },
+      onLeave: disconnect,
+      onPaneChange(pane) {
+        lobbyActivePane = pane;
+      },
+      onOpenGameSettings(gameId) {
+        activeGameSettingsId = gameId;
+        clientSettingsOpen = false;
+        render();
+      },
+      onOpenClientSettings() {
+        clientSettingsOpen = true;
+        activeGameSettingsId = null;
+        activeGameSettingsEl = null;
+        render();
+      }
+    };
+
+    const nextLobbyEl = renderLobbyView(
+      room,
+      registry,
+      interactionRegistry,
+      prefs,
+      errorText,
+      lobbyActivePane,
+      activeGameSettingsId,
+      lobbyCallbacks
+    );
+
+    const canKeepGameModal =
+      Boolean(
+        activeGameSettingsId &&
+          activeGameSettingsEl &&
+          activeGameSettingsEl.isConnected &&
+          activeGameSettingsEl.dataset.gameId === activeGameSettingsId &&
+          !clientSettingsOpen
+      );
+
+    if (canKeepGameModal && activeGameSettingsEl) {
+      const existingLobby = appEl.querySelector('.mb-lobby-3col');
+      if (existingLobby) {
+        appEl.replaceChild(nextLobbyEl, existingLobby);
+      } else {
+        appEl.insertBefore(nextLobbyEl, activeGameSettingsEl);
+      }
+      activeGameSettingsEl.__sync?.(room, prefs);
+    } else {
+      appEl.innerHTML = '';
+      activeRulesHost = null;
+      appEl.appendChild(nextLobbyEl);
+      if (clientSettingsOpen) {
+        activeGameSettingsEl = null;
+        appEl.appendChild(renderClientSettingsModal());
+      } else if (activeGameSettingsId) {
+        const myP = room.players.find((p) => p.seat === room!.yourSeat);
+        const canEdit = room.mode === 'sandbox' || Boolean(myP?.isHost);
+        const modalEl = renderGameSettingsModal(
+          room,
+          activeGameSettingsId,
+          registry,
+          prefs,
+          canEdit,
+          lobbyCallbacks.onUpdateConfig,
+          () => {
+            activeGameSettingsId = null;
+            activeGameSettingsEl = null;
+            render();
+          }
+        );
+        modalEl.dataset.gameId = activeGameSettingsId;
+        activeGameSettingsEl = modalEl;
+        appEl.appendChild(modalEl);
+      } else {
+        activeGameSettingsEl = null;
+      }
+    }
+
+    if (savedRulesScroll > 0) {
+      const nb = nextLobbyEl.querySelector<HTMLElement>('.mb-lobby-pane-rules .mb-rules-body');
+      if (nb) nb.scrollTop = savedRulesScroll;
+    }
+    if (savedSettingsScroll > 0) {
+      const sb = nextLobbyEl.querySelector<HTMLElement>('.mb-lobby-pane-settings .mb-settings-body');
+      if (sb) sb.scrollTop = savedSettingsScroll;
+    }
+    return;
+  }
+
+  activeGameSettingsId = null;
+  activeGameSettingsEl = null;
+  activeRulesHost = null;
+  appEl.innerHTML = '';
+
+  if (room.phase === 'finished' && !resultModalReady && !resultRevealTimer) {
+    scheduleResultReveal();
+  }
+
+  const displayRoom = switchPreviewRoom ?? room;
+  const isTransitioning = Boolean(switchPreviewRoom);
+  const waitingForResultModal = room.phase === 'finished' && !resultModalReady;
+  const animateMenu = matchMenuOpen && !wasMatchMenuOpen;
+  wasMatchMenuOpen = matchMenuOpen;
+  const doSwitchInAnim = switchInAnimPending;
+  switchInAnimPending = false;
+
+  const refs = renderMatchView(
+    displayRoom,
+    registry,
+    prefs,
+    hidePhantoms,
+    matchMenuOpen,
+    animateMenu,
+    waitingForResultModal,
+    isTransitioning,
+    doSwitchInAnim,
+    errorText,
+    {
+      onSendAction(action) {
+        unlockAudio();
+        transport?.send({ type: 'game_action', action });
+      },
+      onResignGame(gameId) {
+        transport?.send({ type: 'resign_game', gameId });
+      },
+      onResignMatch() {
+        transport?.send({ type: 'resign_match' });
+      },
+      onSetViewMode(mode) {
+        hidePhantoms = false;
+        updatePrefs({ boardViewMode: mode }, true);
+      },
+      onSetPhantomOpacity(opacity) {
+        updatePrefs({ phantomOpacity: opacity }, false);
+      },
+      onToggleTheme() {
+        updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' }, true);
+      },
+      onToggleSound() {
+        unlockAudio();
+        updatePrefs({ soundEnabled: !prefs.soundEnabled }, true);
+      },
+      onToggleHaptics() {
+        updatePrefs({ hapticsEnabled: !prefs.hapticsEnabled }, true);
+      },
+      onToggleHidePhantoms(hidden) {
+        hidePhantoms = hidden;
+        render();
+      },
+      onToggleMenu(open) {
+        matchMenuOpen = open;
+        render();
+      },
+      onOpenRules(tab) {
+        rulesOpen = true;
+        if (tab) rulesTab = tab;
+        render();
+      },
+      onShowResultsNow() {
+        clearResultTimer();
+        resultModalReady = true;
+        render();
+      },
+      onDismissError() {
+        if (errorToastTimer) clearTimeout(errorToastTimer);
+        errorToastTimer = null;
+        errorText = null;
+        render();
+      },
+      onRerender: render
+    }
+  );
+
+  appEl.appendChild(refs.root);
+  syncRulesHost(displayRoom);
+
+  if (displayRoom.match!.cueEpoch !== lastCueEpoch) {
+    lastCueEpoch = displayRoom.match!.cueEpoch;
+    dispatchModuleCues(displayRoom.match!.lastCues, {
+      viewerSeat: displayRoom.yourSeat,
+      lang: prefs.lang,
+      soundEnabled: prefs.soundEnabled,
+      hapticsEnabled: prefs.hapticsEnabled,
+      bannerContainer: resultModalReady ? null : refs.bannerContainer,
+      splashContainer: resultModalReady ? null : refs.splashContainer,
+      shakeTarget: refs.boardStage,
+      players: displayRoom.players,
+      isSandbox: displayRoom.mode === 'sandbox'
+    });
+  } else if (!resultModalReady) {
+    hydrateActiveBanners(refs.bannerContainer, refs.splashContainer);
+  }
+
+  if (room.phase === 'finished' && resultModalReady) {
+    clearActiveBanners();
+    appEl.appendChild(
+      renderResultModal(room, registry, prefs, {
+        onRematch() {
+          clearSwitchPreview();
+          clearResultTimer();
+          resetAllClientGamePlugins();
+          clearActiveBanners();
+          lastCueEpoch = 0;
+          matchMenuOpen = false;
+          transport?.send({ type: 'rematch' });
+        },
+        onBackToLobby() {
+          clearSwitchPreview();
+          clearResultTimer();
+          resetAllClientGamePlugins();
+          clearActiveBanners();
+          lastCueEpoch = 0;
+          matchMenuOpen = false;
+          transport?.send({ type: 'back_to_lobby' });
+        },
+        onLeave: disconnect
+      })
+    );
+  }
+}
+
+function bootstrap(): void {
+  const params = new URLSearchParams(location.search);
+  const urlRoom = params.get('room')?.trim().toUpperCase();
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (rulesOpen) {
+      rulesOpen = false;
+      render();
+    } else if (clientSettingsOpen) {
+      clientSettingsOpen = false;
+      render();
+    } else if (activeGameSettingsId) {
+      activeGameSettingsId = null;
+      activeGameSettingsEl = null;
+      render();
+    } else if (matchMenuOpen) {
+      matchMenuOpen = false;
+      render();
+    }
+  });
+
+  try {
+    const savedRaw = sessionStorage.getItem(SESSION_KEY);
+    if (savedRaw) {
+      const saved = JSON.parse(savedRaw) as { code?: string; sessionToken?: string };
+      if (saved.code && saved.sessionToken && (!urlRoom || urlRoom === saved.code)) {
+        const tx = connectOnline();
+        tx.send({ type: 'rejoin_room', code: saved.code, sessionToken: saved.sessionToken });
+        return;
+      }
+    }
+  } catch {
+    // Ignore session restore errors
+  }
+
+  render();
+
+  if (urlRoom) {
+    const input = document.querySelector<HTMLInputElement>('.mb-code-input');
+    if (input) input.value = urlRoom;
+  }
+
+  if (
+    'serviceWorker' in navigator &&
+    location.protocol.startsWith('http') &&
+    (import.meta as { env?: { PROD?: boolean } }).env?.PROD
+  ) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+
+bootstrap();

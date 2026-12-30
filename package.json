@@ -1,0 +1,32 @@
+{
+  "name": "metaboard",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Arcade web mashup of classic board and card games on one shared board.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@metaboard/web",
+    "dev:server": "npm run build:packages && npm run build --workspace=@metaboard/server && SERVE_STATIC=false node apps/server/dist/index.js",
+    "build:packages": "npm run build --workspace=@metaboard/core && npm run build --workspace=@metaboard/proto",
+    "build": "npm run build:packages && npm run build --workspace=@metaboard/server && npm run build --workspace=@metaboard/web",
+    "start": "SERVE_STATIC=true node apps/server/dist/index.js",
+    "server": "SERVE_STATIC=false node apps/server/dist/index.js",
+    "typecheck": "tsc -b tsconfig.json && npm run typecheck --workspace=@metaboard/web",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
