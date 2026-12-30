@@ -488,6 +488,26 @@ export const UI = {
     ru: 'Добавлено',
     en: 'Saved'
   },
+  catalogUpdate: {
+    ru: 'Обновить',
+    en: 'Update'
+  },
+  catalogCheckUpdates: {
+    ru: 'Проверить обновления',
+    en: 'Check updates'
+  },
+  catalogCheckingUpdates: {
+    ru: 'Проверяем…',
+    en: 'Checking…'
+  },
+  catalogUpToDate: {
+    ru: 'Все игры актуальны',
+    en: 'All games are up to date'
+  },
+  catalogUpdatedCount: {
+    ru: 'Обновлено игр:',
+    en: 'Games updated:'
+  },
   catalogRemove: {
     ru: 'Удалить',
     en: 'Remove'

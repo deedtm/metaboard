@@ -1555,6 +1555,14 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
 }
+.mb-catalog-share-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mb-catalog-share-bar > .mb-btn {
+  flex: 1 1 180px;
+}
 @media (max-width: 600px) {
   .mb-board-wrap {
     padding-inline: 10px;

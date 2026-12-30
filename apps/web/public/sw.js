@@ -1,4 +1,4 @@
-const CACHE_NAME = 'metaboard-shell-v19';
+const CACHE_NAME = 'metaboard-shell-v20';
 const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -9,6 +9,7 @@ import {
   createDefaultCatalogQuery,
   fetchCatalogPage,
   getDefaultCatalogUrl,
+  isCatalogEntryOutdated,
   saveCustomCatalogUrl,
   type CatalogQueryState,
   type SavedCommunityGame
@@ -23,6 +24,7 @@ export type CatalogTab = 'browse' | 'saved' | 'dev';
 
 export interface CatalogModalCallbacks {
   onSaveGame(entry: CatalogGameEntry): Promise<void>;
+  onCheckUpdates(): Promise<{ updatedCount: number; nextSavedGames: SavedCommunityGame[] }>;
   onRemoveGame(gameId: string): void;
   onLoadDevBundle(bundleUrl: string): Promise<string>;
   onShareSavedPack(): void;
@@ -104,8 +106,12 @@ export function renderCatalogModal(
   let browseLoading = false;
   let browseError: string | null = null;
   let currentSaved = [...savedGames];
+  let savedUpdateStatus: string | null = null;
+  let checkingUpdates = false;
   let fetchSeq = 0;
   let authorSelectEl: HTMLSelectElement | null = null;
+  // Always grab fresh catalog index when the user opens the modal
+  clearStaticCatalogCache();
 
   const backdrop = document.createElement('div');
   backdrop.className = 'mb-modal-backdrop';
@@ -266,7 +272,6 @@ export function renderCatalogModal(
     const grid = document.createElement('div');
     grid.className = 'mb-catalog-grid';
     for (const item of browseItems) {
-      const isSaved = currentSaved.some((s) => s.id === item.id);
       const card = document.createElement('div');
       card.className = 'mb-catalog-card';
 
@@ -331,25 +336,32 @@ export function renderCatalogModal(
         tagsWrap.appendChild(tgEl);
       }
 
+      const savedEntry = currentSaved.find((s) => s.id === item.id);
+      const isSaved = Boolean(savedEntry);
+      const hasUpdate = Boolean(savedEntry && savedEntry.source === 'catalog' && isCatalogEntryOutdated(savedEntry, item));
+
       const act = document.createElement('button');
       act.type = 'button';
-      act.className = `mb-btn ${isSaved ? 'mb-btn-soft' : 'mb-btn-primary'} mb-catalog-act-btn`;
-      act.appendChild(createIcon(isSaved ? 'check' : 'download', 16));
+      act.className = `mb-btn ${isSaved && !hasUpdate ? 'mb-btn-soft' : 'mb-btn-primary'} mb-catalog-act-btn`;
+      act.appendChild(createIcon(hasUpdate ? 'refresh' : isSaved ? 'check' : 'download', 16));
       const actLbl = document.createElement('span');
-      actLbl.textContent = t(isSaved ? UI.catalogSaved : UI.catalogSave, lang);
+      actLbl.textContent = hasUpdate
+        ? `${t(UI.catalogUpdate, lang)} · v${item.version}`
+        : t(isSaved ? UI.catalogSaved : UI.catalogSave, lang);
       act.appendChild(actLbl);
-      act.disabled = isSaved;
+      act.disabled = isSaved && !hasUpdate;
       act.addEventListener('click', async () => {
         act.disabled = true;
         try {
           await cb.onSaveGame(item);
           playUiSuccess(prefs.soundEnabled);
-          if (!currentSaved.some((s) => s.id === item.id)) {
-            currentSaved = [
-              ...currentSaved,
-              { ...item, source: 'catalog', sandboxOnly: false, savedAt: Date.now() }
-            ];
-          }
+          const updatedSaved: SavedCommunityGame = {
+            ...item,
+            source: 'catalog',
+            sandboxOnly: false,
+            savedAt: savedEntry?.savedAt ?? Date.now()
+          };
+          currentSaved = [...currentSaved.filter((s) => s.id !== item.id), updatedSaved];
           syncTabs();
           renderBrowseGrid(container);
         } catch (err) {
@@ -497,6 +509,36 @@ export function renderCatalogModal(
 
       const shareBar = document.createElement('div');
       shareBar.className = 'mb-catalog-share-bar';
+      const updateBtn = document.createElement('button');
+      updateBtn.type = 'button';
+      updateBtn.className = 'mb-btn mb-btn-soft mb-btn-full';
+      updateBtn.disabled = checkingUpdates;
+      updateBtn.appendChild(createIcon('refresh', 17));
+      const updLbl = document.createElement('span');
+      updLbl.textContent = t(checkingUpdates ? UI.catalogCheckingUpdates : UI.catalogCheckUpdates, lang);
+      updateBtn.appendChild(updLbl);
+      updateBtn.addEventListener('click', async () => {
+        if (checkingUpdates) return;
+        playUiTap(prefs.soundEnabled);
+        checkingUpdates = true;
+        savedUpdateStatus = null;
+        renderBody();
+        try {
+          const res = await cb.onCheckUpdates();
+          currentSaved = [...res.nextSavedGames];
+          if (res.updatedCount > 0) {
+            playUiSuccess(prefs.soundEnabled);
+            savedUpdateStatus = `${t(UI.catalogUpdatedCount, lang)} ${res.updatedCount}`;
+          } else {
+            savedUpdateStatus = t(UI.catalogUpToDate, lang);
+          }
+        } finally {
+          checkingUpdates = false;
+          syncTabs();
+          renderBody();
+        }
+      });
+
       const shareBtn = document.createElement('button');
       shareBtn.type = 'button';
       shareBtn.className = 'mb-btn mb-btn-tonal mb-btn-full';
@@ -508,8 +550,15 @@ export function renderCatalogModal(
         playUiTap(prefs.soundEnabled);
         cb.onShareSavedPack();
       });
-      shareBar.appendChild(shareBtn);
+      shareBar.append(updateBtn, shareBtn);
       body.appendChild(shareBar);
+
+      if (savedUpdateStatus) {
+        const statusEl = document.createElement('div');
+        statusEl.className = 'mb-status-note';
+        statusEl.textContent = savedUpdateStatus;
+        body.appendChild(statusEl);
+      }
 
       const grid = document.createElement('div');
       grid.className = 'mb-catalog-grid';

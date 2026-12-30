@@ -21,9 +21,12 @@ import {
   type LobbyFilterState
 } from './state/lobbyBrowser.js';
 import {
+  getDefaultCatalogUrl,
+  getLoadedCommunityHash,
   loadCommunityGameBundle,
   loadSavedGames,
   saveSavedGames,
+  syncSavedGamesWithCatalog,
   unloadCommunityGame,
   type SavedCommunityGame
 } from './state/catalog.js';
@@ -453,10 +456,19 @@ function buildPackUrlForIds(gameIds: readonly string[]): string {
 
 async function hydrateSavedCommunityGames(): Promise<void> {
   if (savedGames.length === 0) return;
+  const syncRes = await syncSavedGamesWithCatalog(savedGames, getDefaultCatalogUrl());
+  if (syncRes.changed) {
+    savedGames = syncRes.nextSavedGames;
+    saveSavedGames(savedGames);
+  }
   const nextErrors: Record<string, string> = {};
   await Promise.all(
     savedGames.map(async (entry) => {
-      if (registry.has(entry.id)) return;
+      const loadedHash = getLoadedCommunityHash(entry.id);
+      const needsReload =
+        !registry.has(entry.id) ||
+        (Boolean(entry.sha256) && loadedHash !== entry.sha256!.toLowerCase());
+      if (!needsReload) return;
       try {
         await loadCommunityGameBundle(entry, registry, interactionRegistry);
       } catch (err) {
@@ -472,7 +484,12 @@ function ensureRoomCatalogBundlesLoaded(snapshot: RoomSnapshot): void {
   const entries = snapshot.catalogEntries;
   if (!entries || entries.length === 0) return;
   for (const entry of entries) {
-    if (!entry?.id || registry.has(entry.id) || autoLoadingCatalogIds.has(entry.id)) continue;
+    if (!entry?.id || autoLoadingCatalogIds.has(entry.id)) continue;
+    const loadedHash = getLoadedCommunityHash(entry.id);
+    const needsReload =
+      !registry.has(entry.id) ||
+      (Boolean(entry.sha256) && loadedHash !== entry.sha256!.toLowerCase());
+    if (!needsReload) continue;
     autoLoadingCatalogIds.add(entry.id);
     loadCommunityGameBundle(
       { id: entry.id, bundleUrl: entry.bundleUrl, sha256: entry.sha256, source: 'catalog' },
@@ -687,6 +704,33 @@ function appendGlobalModals(): void {
             savedGames = [...savedGames.filter((g) => g.id !== saved.id), saved];
             delete communityLoadErrors[saved.id];
             saveSavedGames(savedGames);
+          },
+          async onCheckUpdates() {
+            const syncRes = await syncSavedGamesWithCatalog(savedGames, getDefaultCatalogUrl());
+            if (syncRes.changed) {
+              savedGames = syncRes.nextSavedGames;
+              saveSavedGames(savedGames);
+            }
+            const toReload = savedGames.filter(
+              (entry) =>
+                syncRes.updatedIds.includes(entry.id) ||
+                Boolean(communityLoadErrors[entry.id]) ||
+                !registry.has(entry.id)
+            );
+            const nextErrors = { ...communityLoadErrors };
+            await Promise.all(
+              toReload.map(async (entry) => {
+                try {
+                  await loadCommunityGameBundle(entry, registry, interactionRegistry);
+                  delete nextErrors[entry.id];
+                } catch (err) {
+                  nextErrors[entry.id] = err instanceof Error ? err.message : String(err);
+                }
+              })
+            );
+            communityLoadErrors = nextErrors;
+            render();
+            return { updatedCount: syncRes.updatedIds.length, nextSavedGames: savedGames };
           },
           onRemoveGame(gameId) {
             unloadCommunityGame(gameId, registry, interactionRegistry);

@@ -53,8 +53,30 @@ export const DEFAULT_OFFICIAL_CATALOG_URL =
 const SAVED_GAMES_KEY = 'metaboard_saved_games_v1';
 const CATALOG_URL_KEY = 'metaboard_catalog_url_v1';
 
-const staticCatalogCache = new Map<string, CatalogGameEntry[]>();
+const CATALOG_CACHE_TTL_MS = 60_000;
+const staticCatalogCache = new Map<string, { games: CatalogGameEntry[]; fetchedAt: number }>();
 const registeredCommunityInteractions = new Map<string, string[]>();
+const loadedCommunityHashes = new Map<string, string>();
+
+export function getLoadedCommunityHash(gameId: string): string | undefined {
+  return loadedCommunityHashes.get(gameId);
+}
+
+export function isCatalogEntryOutdated(
+  saved: Pick<SavedCommunityGame, 'version' | 'sha256' | 'bundleUrl' | 'iconSvg' | 'accentColor' | 'name' | 'description'>,
+  latest: CatalogGameEntry
+): boolean {
+  if (saved.version !== latest.version) return true;
+  if ((saved.sha256 || '').toLowerCase() !== (latest.sha256 || '').toLowerCase()) return true;
+  if (saved.bundleUrl !== latest.bundleUrl) return true;
+  if ((saved.iconSvg || '') !== (latest.iconSvg || '')) return true;
+  if (saved.accentColor !== latest.accentColor) return true;
+  if (saved.name.ru !== latest.name.ru || saved.name.en !== latest.name.en) return true;
+  if (saved.description.ru !== latest.description.ru || saved.description.en !== latest.description.en) {
+    return true;
+  }
+  return false;
+}
 
 export function createDefaultCatalogQuery(): CatalogQueryState {
   return {
@@ -201,7 +223,7 @@ export function filterAndPaginateCatalog(
 export async function fetchCatalogPage(
   catalogUrl: string,
   query: CatalogQueryState,
-  deps: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}
+  deps: { fetchImpl?: typeof fetch; timeoutMs?: number; forceRefresh?: boolean } = {}
 ): Promise<CatalogPageResult> {
   const cleaned = catalogUrl.trim();
   if (!cleaned) {
@@ -215,11 +237,16 @@ export async function fetchCatalogPage(
   try {
     const isStaticJson = /\.json(\?.*)?$/i.test(cleaned);
     if (isStaticJson) {
-      let cached = staticCatalogCache.get(cleaned);
-      if (!cached) {
+      const entry = staticCatalogCache.get(cleaned);
+      const isFresh =
+        !deps.forceRefresh &&
+        entry !== undefined &&
+        Date.now() - entry.fetchedAt < CATALOG_CACHE_TTL_MS;
+      let games = isFresh ? entry.games : undefined;
+      if (!games) {
         const res = await fetchImpl(cleaned, {
           method: 'GET',
-          cache: 'no-cache',
+          cache: 'no-store',
           signal: controller.signal
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -227,10 +254,10 @@ export async function fetchCatalogPage(
         if (!data || !Array.isArray(data.games)) {
           throw new Error('Invalid catalog index format');
         }
-        cached = data.games;
-        staticCatalogCache.set(cleaned, cached);
+        games = data.games;
+        staticCatalogCache.set(cleaned, { games, fetchedAt: Date.now() });
       }
-      return filterAndPaginateCatalog(cached, query);
+      return filterAndPaginateCatalog(games, query);
     }
 
     // Scalable API endpoint mode for huge catalogs (1M+ games)
@@ -274,6 +301,62 @@ export function clearStaticCatalogCache(): void {
   staticCatalogCache.clear();
 }
 
+export async function syncSavedGamesWithCatalog(
+  savedGames: readonly SavedCommunityGame[],
+  catalogUrl: string,
+  deps: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}
+): Promise<{ nextSavedGames: SavedCommunityGame[]; updatedIds: string[]; changed: boolean }> {
+  const hasCatalogEntries = savedGames.some((g) => g.source === 'catalog');
+  const cleaned = catalogUrl.trim();
+  if (!hasCatalogEntries || !cleaned) {
+    return { nextSavedGames: [...savedGames], updatedIds: [], changed: false };
+  }
+
+  let latestList: CatalogGameEntry[] = [];
+  try {
+    const isStaticJson = /\.json(\?.*)?$/i.test(cleaned);
+    const page = await fetchCatalogPage(
+      cleaned,
+      {
+        ...createDefaultCatalogQuery(),
+        page: 1,
+        pageSize: isStaticJson ? 60 : 60
+      },
+      { ...deps, forceRefresh: true }
+    );
+    if (isStaticJson) {
+      latestList = staticCatalogCache.get(cleaned)?.games ?? page.items;
+    } else {
+      latestList = page.items;
+    }
+  } catch {
+    return { nextSavedGames: [...savedGames], updatedIds: [], changed: false };
+  }
+
+  const byId = new Map<string, CatalogGameEntry>();
+  for (const item of latestList) {
+    if (item && typeof item.id === 'string') byId.set(item.id, item);
+  }
+
+  const updatedIds: string[] = [];
+  let changed = false;
+  const nextSavedGames = savedGames.map((saved) => {
+    if (saved.source !== 'catalog') return saved;
+    const latest = byId.get(saved.id);
+    if (!latest || !isCatalogEntryOutdated(saved, latest)) return saved;
+    changed = true;
+    updatedIds.push(saved.id);
+    return {
+      ...latest,
+      source: 'catalog' as const,
+      sandboxOnly: false,
+      savedAt: saved.savedAt
+    };
+  });
+
+  return { nextSavedGames, updatedIds, changed };
+}
+
 export async function loadCommunityGameBundle(
   entry: Pick<SavedCommunityGame, 'id' | 'bundleUrl' | 'sha256' | 'source'>,
   registry: GameRegistry,
@@ -291,11 +374,13 @@ export async function loadCommunityGameBundle(
   }
   const sourceText = await res.text();
 
+  let verifiedHash = entry.sha256?.toLowerCase();
   if (entry.source === 'catalog' && entry.sha256) {
     const actualHash = await computeSha256Hex(sourceText);
     if (actualHash.toLowerCase() !== entry.sha256.toLowerCase()) {
       throw new Error('INTEGRITY_MISMATCH');
     }
+    verifiedHash = actualHash.toLowerCase();
   }
 
   const blob = new Blob([sourceText], { type: 'text/javascript' });
@@ -331,6 +416,12 @@ export async function loadCommunityGameBundle(
   registry.register(bundle.module);
   registerClientGamePlugin(bundle.ui, bundle.styles);
 
+  const prevIxIds = registeredCommunityInteractions.get(bundle.module.id);
+  if (prevIxIds) {
+    for (const id of prevIxIds) interactionRegistry.unregister(id);
+    registeredCommunityInteractions.delete(bundle.module.id);
+  }
+
   if (Array.isArray(bundle.interactions) && bundle.interactions.length > 0) {
     const ids: string[] = [];
     for (const ix of bundle.interactions) {
@@ -349,6 +440,12 @@ export async function loadCommunityGameBundle(
     registeredCommunityInteractions.set(bundle.module.id, ids);
   }
 
+  if (verifiedHash) {
+    loadedCommunityHashes.set(bundle.module.id, verifiedHash);
+  } else {
+    loadedCommunityHashes.delete(bundle.module.id);
+  }
+
   return bundle.module;
 }
 
@@ -360,6 +457,7 @@ export function unloadCommunityGame(
   if (OFFICIAL_GAME_IDS.has(gameId)) return;
   registry.unregister(gameId);
   unregisterClientGamePlugin(gameId);
+  loadedCommunityHashes.delete(gameId);
   const ixIds = registeredCommunityInteractions.get(gameId);
   if (ixIds) {
     for (const id of ixIds) interactionRegistry.unregister(id);
